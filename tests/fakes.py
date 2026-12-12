@@ -237,7 +237,7 @@ class FakeChatModel:
         self.structured_output_calls.append((schema, kwargs))
         return self
 
-    def invoke(self, messages: list[Any]) -> Any:
+    def invoke(self, messages: list[Any], config: Any = None) -> Any:
         self.invocations.append(messages)
         if isinstance(self.response, Exception):
             raise self.response
@@ -248,9 +248,10 @@ class _ScriptedStructured:
     def __init__(self, model: "ScriptedChatModel", schema: Any, options: dict[str, Any]) -> None:
         self.model, self.schema, self.options = model, schema, options
 
-    def invoke(self, messages: list[Any]) -> Any:
+    def invoke(self, messages: list[Any], config: Any = None) -> Any:
         name = self.schema.__name__
         self.model.calls.append((name, messages, self.options))
+        self.model.configs.append(config)
         queue = self.model.queues.get(name, [])
         if not queue:
             raise AssertionError(f"unscripted {name} model call (the pipeline made an extra LLM call)")
@@ -263,12 +264,20 @@ class _ScriptedStructured:
 class ScriptedChatModel:
     """Chat model with a queue of replies per structured schema; extra calls fail the test."""
 
-    def __init__(self, *, assessments: list[Any] | None = None, answers: list[Any] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        assessments: list[Any] | None = None,
+        answers: list[Any] | None = None,
+        resolutions: list[Any] | None = None,
+    ) -> None:
         self.queues: dict[str, list[Any]] = {
             "EvidenceAssessment": list(assessments or []),
             "LLMAnswer": list(answers or []),
+            "ConversationResolution": list(resolutions or []),
         }
         self.calls: list[tuple[str, list[Any], dict[str, Any]]] = []
+        self.configs: list[Any] = []
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> _ScriptedStructured:
         return _ScriptedStructured(self, schema, kwargs)
@@ -303,3 +312,47 @@ class FakePineconeInference:
             raise self.error
         reply = self.reply(kwargs) if callable(self.reply) else self.reply
         return reply
+
+
+class RecordingLangSmithClient:
+    """Stands in for ``langsmith.Client``: records runs and feedback, never touches the network.
+
+    It subclasses the real client so ``RunTree`` and LangChain's tracer treat it like the real thing.
+    """
+
+    @staticmethod
+    def create(**overrides: Any) -> Any:
+        from langsmith import Client
+
+        class _Recording(Client):
+            def __init__(self) -> None:
+                super().__init__(api_key="ls-test-FAKE-0123456789", auto_batch_tracing=False)
+                self.created: list[dict[str, Any]] = []
+                self.updated: list[dict[str, Any]] = []
+                self.feedback: list[dict[str, Any]] = []
+                self.fail_runs = overrides.get("fail_runs", False)
+                self.fail_feedback = overrides.get("fail_feedback", False)
+                self.project_id = "11111111-1111-1111-1111-111111111111"
+
+            def create_run(self, name: str, inputs: Any, run_type: str, **kwargs: Any) -> None:
+                if self.fail_runs:
+                    raise RuntimeError("langsmith down")
+                self.created.append({"name": name, "inputs": inputs, "run_type": run_type, **kwargs})
+
+            def update_run(self, run_id: Any, **kwargs: Any) -> None:
+                if self.fail_runs:
+                    raise RuntimeError("langsmith down")
+                self.updated.append({"run_id": str(run_id), **kwargs})
+
+            def create_feedback(self, run_id: Any = None, key: str = "unnamed", **kwargs: Any) -> None:
+                if self.fail_feedback:
+                    raise RuntimeError("langsmith down")
+                self.feedback.append({"run_id": str(run_id), "key": key, **kwargs})
+
+            def read_project(self, **kwargs: Any) -> Any:
+                return SimpleNamespace(id=self.project_id)
+
+            def names(self) -> list[str]:
+                return [run["name"] for run in self.created]
+
+        return _Recording()

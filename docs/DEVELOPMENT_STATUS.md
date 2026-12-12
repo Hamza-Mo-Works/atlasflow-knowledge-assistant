@@ -1,8 +1,9 @@
 # AtlasFlow Development Status
 
 Read this before starting a new phase; update it after completing each phase.
-Last updated: Phase 4 finalized (Adaptive RAG implemented and live-verified by the owner, refined after the first smoke
-tests, then re-checked live). Phases 1-4 are implemented and live-verified. Formal comparative evaluation has NOT been done.
+Last updated: Phase 5 implemented (Streamlit app, conversation memory, optional LangSmith tracing, feedback, security
+verification). Phases 1-4 are implemented and live-verified by the owner. **Phase 5 is verified offline only; the owner has
+not yet run the UI, the reformulation call, tracing or feedback live.** Formal comparative evaluation has NOT been done.
 
 ## Completed phases
 
@@ -238,16 +239,93 @@ What is verified and what is not:
   `conflicting_chunk_ids` / `conflict_resolved` field descriptions in the strict output schema so the model sees the same
   semantics as the code now enforces.
 
+### Phase 5: Streamlit app, conversation memory, LangSmith, feedback, security verification (implemented; offline-verified only)
+- `app.py` (root): thin Streamlit UI over `atlasflow.chat.answer_turn`; start with `streamlit run app.py`. Sidebar mode
+  radio (initial value `Settings.rag_mode`, currently `baseline` by default), diagnostics toggle, "Clear conversation", four
+  example questions, knowledge-base and tracing status. `st.chat_message` chat, spinner, status badge, answer, limitations,
+  notes, "Supporting sources" expander (title, file, section, line range, original evidence text), optional diagnostics
+  (rankings, reranking fallback, assessment, retries, degraded paths, claims, actual token usage or "unavailable", timings,
+  run ID), friendly errors. All state in `st.session_state` (turns, feedback, mode, toggle); answers are generated only when
+  the chat box or an example button submits, so reruns, sidebar changes and feedback clicks never regenerate anything.
+  Existing process-wide caches (canonical chunks by file mtime, BM25 by chunk hash, source catalog, service clients) are
+  reused; no new cache was added.
+- `src/atlasflow/chat.py`: `answer_turn(question, history, mode)` = validate, resolve the question against history, call the
+  existing `answer_question` for the mode, wrap in one root trace, return a `ChatTurn` (`answer` / `clarification` / `error`).
+  Also `completed_history`, `submit_feedback` (duplicate-safe, honest destination) and `FeedbackRecord`. Expected failures never
+  raise; unexpected exceptions become a safe `unexpected_error`. `answer_question`, the CLI and the Python API are unchanged.
+- `src/atlasflow/conversation.py`: `bound_history` (last `HISTORY_TURNS` completed exchanges, `CONVERSATION_MAX_CHARS` total,
+  each message clipped to a quarter of it, newest wins), `needs_reformulation` (deterministic cue check, no model call) and
+  `resolve_question` (at most ONE structured call via the existing `run_structured`; the reply is validated in Python; the
+  model's text is ignored when it says `rewritten=false`; the standalone question must pass `validate_question`).
+  Outcomes: `standalone`, `unchanged`, `resolved`, `clarification`, `failed`. `clarification` and `failed` stop before
+  retrieval, so nothing is guessed.
+- `rag/prompts.py`: approved `CONVERSATION_REFORMULATION_SYSTEM_PROMPT` (SHA-256 `be4b028f...af0a`, pinned by a test), a user
+  template and `build_reformulation_messages`. History is serialized as one JSON object per message inside a
+  `<conversation_history>` block (a message cannot forge a speaker line) and every string is delimiter-neutralized. A fifth
+  delimiter name, `conversation_history`, was added to `DELIMITER_NAMES`. The three existing prompts are unchanged (their hash
+  tests pass).
+- `schemas.py`: `ConversationResolution` (the four approved fields, strict-schema compatible, with a consistency validator),
+  `ConversationTurn`, `ResolutionRecord`, `TraceInfo`, `ChatTurn`.
+- `rag/generation.py` / `rag/assessment.py`: `run_structured(..., run_name=...)` passes `config={"run_name": ...}` so LangSmith
+  labels the calls `conversation_resolution`, `evidence_assessment` and `grounded_generation`. It changes nothing sent to the model.
+- `src/atlasflow/tracing.py`: optional LangSmith (installed `langsmith` 0.16.12). One root run `atlasflow_request` per request
+  via `langsmith.trace` inside `tracing_context(enabled=True, client=..., project_name=...)`; LangChain traces the three model
+  calls live as children (rendered prompts, outputs, provider usage); the non-model stages are REPLAYED from the existing
+  diagnostics and `timings_ms` as completed child runs (measured durations, reconstructed offsets). Disabled tracing runs in
+  `tracing_context(enabled=False)` (overrides ambient env vars; no client, no network). The client is built only when tracing is
+  enabled, with a redactor for configured secret values and `omit_traced_runtime_info=True`. Setup or reporting failures are
+  logged by exception class and degrade to untraced; the answer is never affected. The run ID is the real root run ID, and is
+  `None` whenever nothing was traced. `send_feedback` posts `user_rating` (1 / 0) with the project ID looked up first (some
+  deployments require it) and `stop_after_attempt=2`. Verified against the installed SDK: `trace` builds an unposted run even
+  when disabled, so run IDs are only exposed when tracing is really on.
+- `src/atlasflow/presentation.py`: pure UI helpers (status labels, friendly errors, token summary, ranking rows, markdown
+  escaping and `safe_markdown`, which removes images and makes links/URLs inert in model-generated text).
+- `src/atlasflow/security_check.py`: opt-in live adversarial check on synthetic in-memory evidence (`python -m
+  atlasflow.security_check [--live]`; the default is a dry run). 6 scenarios, 11 chat-model calls with `--live`, deterministic checks.
+- Settings: `CONVERSATION_MAX_CHARS` (4000, min 400) added; `HISTORY_TURNS` (4) now bounded 1-10; `LANGSMITH_PROJECT` now defaults to
+  `atlasflow-assistant` (was unset). `.env.example` updated (a test keeps it in sync). `pyproject.toml`: `streamlit>=1.68` (the UI
+  uses `st.feedback`, `st.badge`, `width="stretch"`; verified on 1.68.0). No dependency was installed.
+- Test infrastructure: the network guard is now process-wide (a LangSmith batch thread started in one test could otherwise outlive
+  the per-test guard); an autouse fixture refuses to build a real LangSmith client; `fakes.RecordingLangSmithClient` (subclass of
+  the real `Client`, records runs and feedback, no network); `chat_env.py` (end-to-end chat environment on the existing fakes);
+  `ScriptedChatModel` gained `resolutions` and records invoke configs; the fakes' `invoke` accepts `config`.
+- One existing test was changed on purpose: the delimiter-set test now expects five names (renamed `test_all_five_...`).
+
+#### Phase 5 adjustment: LangSmith regional endpoint (approved fix; regression tests written, NOT yet run)
+- Symptom (reported by the owner, EU workspace): traces went to `https://api.smith.langchain.com` and returned 403.
+- Root cause: `Settings` had no endpoint field, and `Client(api_url=None)` only falls back to a `LANGSMITH_ENDPOINT` in the process
+  environment (`os.environ`), which pydantic-settings never populates from `.env`. So a `.env`-only EU endpoint was invisible.
+- Fix: `Settings.langsmith_endpoint` (`LANGSMITH_ENDPOINT`; empty = unset; must be an http(s) URL; trailing `/` stripped),
+  passed as `api_url` by `tracing._build_client`, the only place a LangSmith client is built. Root, replayed and LangChain-traced
+  runs and feedback all use that client (checked in the SDK source: the only fallbacks to a default client are
+  `RunTree.client` with no client and LangChain's `get_client`, both patched in a regression test). `.env.example` and the README
+  were updated (the README had advised exporting the variable in the process environment).
+- Tests added, not executed by the assistant: `test_config.py` (4 tests, 3 parametrized cases) and `test_tracing.py` (4 tests).
+
+#### Phase 5 test and incident record (actual)
+- During development one of my own tests (`test_failed_feedback_is_reported_as_not_sent_and_keeps_the_answer`) built its traced
+  turn before injecting the recording client, so the REAL `get_client` created a genuine LangSmith client with the fake key
+  `ls-test-FAKE-...`; its background thread POSTed synthetic test run data (fake question, fake corpus) to LangSmith's
+  `/runs/multipart` endpoint after the per-test network guard had ended, and received `403 Forbidden`. No real credential or
+  user data was involved, but it was an unintended external request. Fixed: the test now injects the client first, the network
+  guard is process-wide, and a fixture makes any attempt to build a real client fail loudly. Nothing else made a network call.
+- Mutation checks (temporary, not committed): disabling `neutralize_delimiters` made 7 security/conversation tests fail;
+  disabling secret redaction made 2 tracing tests fail. They are not vacuous.
+- Not done by instruction: no live call of any kind, no dataset, no experiment. The server itself was not launched (that would load
+  the real `.env`); the app was exercised through `AppTest`.
+
 ## Repository structure
 
 ```
 CLAUDE.md                      project instructions
 README.md  pyproject.toml  .env.example  .gitignore
+app.py                         Streamlit UI (Phase 5)
 config/document_manifest.json  curated metadata (version-controlled)
 docs/DEVELOPMENT_STATUS.md     this file
 src/atlasflow/
   config.py  logging_setup.py  schemas.py  errors.py  clients.py  chunk_store.py
   vectorstore.py  embedding.py  cli.py
+  chat.py  conversation.py  tracing.py  presentation.py  security_check.py   (Phase 5)
   ingestion/  manifest.py  chunking.py  tokens.py  pipeline.py
   indexing/   records.py  pipeline.py
   retrieval/  dense.py  bm25.py  fusion.py  rerank.py  evidence.py
@@ -261,13 +339,21 @@ tests/
   Phase 4:   test_bm25  test_fusion  test_rerank  test_evidence_selection  test_assessment  test_adaptive_pipeline
              (shared data: adaptive_corpus.py)
   Refinement: test_expansion_relevance  test_prompt_delimiters
+  Phase 5:   test_conversation  test_chat  test_tracing  test_security  test_security_check  test_presentation  test_app
+             (shared: chat_env.py; fakes.py gained RecordingLangSmithClient)
 artifacts/                     generated, git-ignored (chunks.jsonl, ingestion_report.json, indexing_report.json)
 atlasflow_knowledge_base/      original KB, read-only, git-ignored
 Notes/                         private; never read or modify
 ```
 
 ## Test results (actual)
-`python -m pytest`: **648 passed, 0 skipped, 0 failed** (about 8 s, fully offline; re-run when finalizing Phase 4). The Phase 1-3 suite had 364 tests;
+**Phase 5: `python -m pytest`: 803 passed, 0 skipped, 0 failed** (about 23-26 s, fully offline; 648 before Phase 5, so +155).
+New: conversation 30, chat 20, tracing 18, security 21, security_check 6, presentation 15, app (Streamlit `AppTest`) 21 = 131;
+plus config +5 (61), delimiters +18 (98: the new tag is attacked in every variant) and wire-compat +1 (13: the real `ChatOpenAI`
+call traced with rendered I/O and usage, and no credentials in the payload). The Phase 5 tests are mocked, so they establish
+structure, isolation and failure handling, not real model behaviour (see "Security verification" in the README).
+
+Previous record (Phase 4 finalization): 648 passed, 0 skipped, 0 failed (about 8 s, fully offline). The Phase 1-3 suite had 364 tests;
 361 are unchanged. Three tests were changed in Phase 4 because their contract changed on purpose: the Baseline test
 asserting that Adaptive raises `NotImplementedError` (replaced by an unknown-mode test and a "Baseline carries no
 diagnostics" test), the CLI test allowing only `--mode baseline` (replaced by a mode-choice test), and `test_defaults`
@@ -368,7 +454,14 @@ Nine documents state a date explicitly: six `last_updated`, two `release_window`
   Adaptive addresses this and is compared against it.
 - Citation validation is structural, not semantic. Faithfulness/citation support are evaluation-phase metrics.
 - Input guardrails are basic; no overall request deadline (only per-call timeouts and bounded retries).
-- No conversation history, Streamlit UI, LangSmith tracing, feedback or evaluation dataset yet.
+- No golden evaluation dataset or evaluators yet (Phase 5 added the UI, conversation memory, tracing and feedback).
+- Phase 5 (see also the README): not run live. The follow-up detector is a heuristic, so a follow-up with none of its cues is
+  answered as the literal question and a standalone question with a cue costs one extra call; reformulation quality is
+  unmeasured. Stage start times in traces are reconstructed (durations are measured); LangChain's internal runnable steps make
+  traces noisy; LangSmith's real ingestion and the feedback project lookup are unverified; no overall request deadline; feedback
+  is session-only and a failed LangSmith submission is not queued or retried beyond one extra attempt; Streamlit 1.68.0 is the
+  only tested version; settings are cached per process (restart after editing `.env`). Citation validation is still structural,
+  so a citation of a real chunk for an unsupported statement is not caught deterministically.
 - Phase 4 (see also the README): `RERANK_TIMEOUT_S` is enforced with a daemon worker thread (the SDK method has no
   timeout argument); authority applicability and temporal intent are heuristics; one expansion chunk per governing
   document; the retry guard cannot recognize an out-of-scope question (the assessment prompt does); evidence token budget
@@ -411,8 +504,12 @@ Baseline retrieval and generation are intentionally unchanged; these are inputs 
 - Address the unnecessary retry on questions that need user clarification only if the evaluation shows it matters
   (a prompt or Python guard change needs owner approval): the assessment confuses missing user-specific information with
   missing document evidence.
-- Guardrails phase: fuller prompt-injection testing, execution deadlines (including an overall request deadline).
-- Streamlit UI with session-state history and feedback; LangSmith tracing and run IDs (diagnostics are shaped for it).
+- Owner, live (Phase 5): `streamlit run app.py`; ask a question, then a follow-up ("And what about the Enterprise plan?"), in
+  each mode; check the sources, diagnostics and feedback. Optionally enable LangSmith (README steps) and confirm one root run
+  per request with the stages and a feedback score on the right run. Run `python -m atlasflow.security_check` (dry run) and, if
+  wanted, `--live` (11 paid calls) and record the PASS/FAIL results here as observations. Record what you observe here;
+  nothing in Phase 5 has been confirmed live yet.
+- Remaining guardrail work: an overall request deadline.
 - Golden evaluation dataset, evaluators, baseline-vs-adaptive comparison, evaluation and architecture notes. Use the
   smoke-test observations (authority ranking, status labels, out-of-scope cost) as hypotheses, and tune retrieval,
   authority and retry parameters only from measured results. Decide then whether Adaptive becomes the default.
@@ -425,5 +522,8 @@ Baseline retrieval and generation are intentionally unchanged; these are inputs 
   no external call while implementing or testing; the live runs were performed by the owner.
 - Pinecone managed reranking (`bge-reranker-v2-m3`) was used live by the owner: eight reranking operations succeeded
   without fallback. Quota consumption has not been checked. The assistant itself made no external call, including during
-  the refinement. LangSmith tracing disabled; no key or project configured.
+  the refinement. LangSmith tracing disabled; no key or project configured. Phase 5 added optional LangSmith support
+  (`LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=atlasflow-assistant`); it is off by default, no LangSmith account,
+  project, dataset or experiment has been created by the assistant, and no LangSmith call has been made on purpose (see the
+  Phase 5 incident record for the one unintended request made by a faulty test, which was blocked from recurring).
 - The tiktoken `cl100k_base` vocabulary is cached locally, initialized by the project owner.

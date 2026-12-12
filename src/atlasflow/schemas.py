@@ -456,3 +456,109 @@ class AnswerResult(_Frozen):
     token_usage: TokenUsage | None = None
     diagnostics: AdaptiveDiagnostics | None = None  # Adaptive mode only; Baseline leaves it None
 
+
+
+# --- Phase 5: conversation resolution and one application turn ---
+
+
+class ConversationResolution(_Frozen):
+    """The conversational reformulation reply (strict structured output).
+
+    Every field is required (the optional one is nullable) so the schema works with OpenAI strict
+    structured output. ``conversation.resolve_question`` validates the reply in Python before use.
+    """
+
+    standalone_question: str = Field(
+        description="The current question rewritten as a standalone knowledge base question. "
+        "Identical to the current question when it is already standalone. Empty when clarification is needed."
+    )
+    rewritten: bool = Field(
+        description="True only if standalone_question differs from the current question because "
+        "references were resolved using the conversation history."
+    )
+    needs_clarification: bool = Field(
+        description="True only if the reference cannot be resolved reliably from the conversation history."
+    )
+    clarification_question: str | None = Field(
+        description="A focused question asking the user what they mean, when needs_clarification is true; "
+        "otherwise null."
+    )
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "ConversationResolution":
+        if self.needs_clarification:
+            if not (self.clarification_question or "").strip():
+                raise ValueError("needs_clarification requires a clarification_question")
+        elif not self.standalone_question.strip():
+            raise ValueError("a standalone_question is required unless clarification is needed")
+        return self
+
+
+class ConversationTurn(_Frozen):
+    """One completed exchange kept as conversational context (never as evidence)."""
+
+    user: str
+    assistant: str
+
+
+ResolutionOutcome = Literal["standalone", "unchanged", "resolved", "clarification", "failed"]
+
+
+class ResolutionRecord(_Frozen):
+    """What conversation resolution did for one question (for the UI, diagnostics and traces).
+
+    ``standalone``: no history or no follow-up cue, so no model call. ``unchanged``: the model was
+    asked and the question was already standalone. ``resolved``: the model rewrote it.
+    ``clarification``: the reference could not be resolved, so the user is asked. ``failed``: the
+    reformulation call failed or was unusable, so no answer is attempted.
+    """
+
+    outcome: ResolutionOutcome
+    original_question: str
+    standalone_question: str | None  # None for ``clarification`` and ``failed``
+    clarification_question: str | None = None
+    history_turns_used: int = 0
+    history_chars: int = 0
+    model_called: bool = False
+    failure: str | None = None  # sanitized category, never provider text
+    usage: TokenUsage | None = None
+    duration_ms: float = 0.0
+
+
+class TraceInfo(_Frozen):
+    """Whether this request was traced. ``run_id`` exists only when a root run was really created."""
+
+    status: Literal["disabled", "enabled", "unavailable"]
+    run_id: str | None = None
+    project: str | None = None
+
+
+TurnKind = Literal["answer", "clarification", "error"]
+
+
+class ChatTurn(_Frozen):
+    """The complete outcome of one user message: what to show, what to remember, how it was traced."""
+
+    turn_id: str
+    kind: TurnKind
+    mode: RagMode
+    original_question: str
+    standalone_question: str | None
+    resolution: ResolutionRecord
+    result: AnswerResult | None = None  # the RAG result (also set for a RAG-level error)
+    clarification_question: str | None = None
+    error: PipelineError | None = None
+    trace: TraceInfo
+    corpus_sha256: str | None = None
+    latency_ms: float = 0.0
+    token_usage: TokenUsage | None = None  # resolution + RAG; None when no model call reported usage
+    token_usage_complete: bool = True  # False when a model call reported no usage
+
+    @property
+    def assistant_text(self) -> str | None:
+        """The assistant message to remember as context, or None for a failed turn."""
+        if self.kind == "clarification":
+            return self.clarification_question
+        if self.kind == "answer" and self.result is not None:
+            return self.result.answer
+        return None

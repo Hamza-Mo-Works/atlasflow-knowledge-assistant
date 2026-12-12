@@ -99,7 +99,11 @@ class Settings(BaseSettings):
 
     # --- Guardrails, memory, runtime ---
     max_query_chars: int = Field(default=1000, gt=0)
-    history_turns: int = Field(default=4, gt=0)
+    # Conversation memory (Streamlit session state): at most HISTORY_TURNS completed user/assistant
+    # exchanges, and at most CONVERSATION_MAX_CHARS of serialized history, are sent to the single
+    # follow-up reformulation call. History is used for query understanding only, never as evidence.
+    history_turns: int = Field(default=4, gt=0, le=10)
+    conversation_max_chars: int = Field(default=4000, ge=400)
     request_timeout_s: float = Field(default=30.0, gt=0)
     # Bounded retries for transient failures (OpenAI SDK and Pinecone calls).
     api_max_retries: int = Field(default=2, ge=0, le=5)
@@ -107,7 +111,11 @@ class Settings(BaseSettings):
 
     # --- LangSmith (off by default) ---
     langsmith_tracing: bool = False
-    langsmith_project: str | None = None
+    langsmith_project: str = "atlasflow-assistant"
+    # Regional API endpoint, e.g. https://eu.api.smith.langchain.com for an EU workspace. The LangSmith SDK
+    # only sees a LANGSMITH_ENDPOINT that is in the PROCESS environment, not one that is only in .env, so
+    # the client is given this value explicitly. Unset: the SDK default (US) applies.
+    langsmith_endpoint: str | None = None
 
     # --- Paths (relative overrides resolve against the project root) ---
     kb_dir: Path = PROJECT_ROOT / "atlasflow_knowledge_base"
@@ -118,6 +126,16 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_against_project_root(cls, value: Path) -> Path:
         return value if value.is_absolute() else (PROJECT_ROOT / value).resolve()
+
+    @field_validator("langsmith_endpoint")
+    @classmethod
+    def _endpoint_is_an_http_url(cls, value: str | None) -> str | None:
+        cleaned = (value or "").strip().rstrip("/")
+        if not cleaned:
+            return None
+        if not cleaned.startswith(("https://", "http://")):
+            raise ValueError("LANGSMITH_ENDPOINT must be a URL starting with https://")
+        return cleaned
 
     @model_validator(mode="after")
     def _validate_relationships(self) -> "Settings":

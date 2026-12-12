@@ -155,7 +155,11 @@ def assess_evidence(
         question, evidence, catalog, authoritative_ids, retry_available=retry_available
     )
     parsed, usage = run_structured(
-        model, EvidenceAssessment, messages, max_output_tokens=settings.assessment_max_output_tokens
+        model,
+        EvidenceAssessment,
+        messages,
+        max_output_tokens=settings.assessment_max_output_tokens,
+        run_name="evidence_assessment",
     )
     assert isinstance(parsed, EvidenceAssessment)
     cleaned = validate_assessment(parsed, [hit.chunk_id for hit in evidence], settings.max_query_chars)

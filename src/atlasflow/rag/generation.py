@@ -98,10 +98,12 @@ def run_structured(
     messages: Sequence[BaseMessage],
     *,
     max_output_tokens: int | None = None,
+    run_name: str | None = None,
 ) -> tuple[BaseModel, TokenUsage | None]:
     """One strict ``json_schema`` structured-output call; returns the parsed model and its usage.
 
     ``max_output_tokens`` overrides the client's default output budget for this call only.
+    ``run_name`` only labels the call in an active LangSmith trace (it has no effect otherwise).
     Raises ``GenerationError`` or ``ExternalServiceError``; nothing is ever invented on failure.
     """
     options: dict[str, Any] = {"max_tokens": max_output_tokens} if max_output_tokens else {}
@@ -109,7 +111,7 @@ def run_structured(
         schema, method="json_schema", strict=True, include_raw=True, **options
     )
     try:
-        output = structured.invoke(list(messages))
+        output = structured.invoke(list(messages), config={"run_name": run_name} if run_name else None)
     # With the installed SDK, refusals, truncation, content filtering and unparsable
     # output are RAISED from the model call (not returned as ``parsing_error``).
     except (ModelRefusalError, openai.ContentFilterFinishReasonError) as exc:
@@ -139,7 +141,7 @@ def generate_answer(
         raise ValueError("generate_answer requires at least one evidence chunk")
     model = chat_model if chat_model is not None else get_chat_model(settings)
     prompt = messages if messages is not None else build_messages(question, evidence)
-    answer, usage = run_structured(model, LLMAnswer, prompt)
+    answer, usage = run_structured(model, LLMAnswer, prompt, run_name="grounded_generation")
     return _parse_answer(answer, usage)
 
 

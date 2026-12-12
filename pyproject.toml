@@ -11,7 +11,7 @@ requires-python = ">=3.11,<3.12"
 # Lower bounds only. Exact versions will be captured in a lock file generated
 # from a verified working environment (see README).
 dependencies = [
-    "streamlit>=1.30",
+    "streamlit>=1.68",  # the UI uses st.feedback, st.badge and width="stretch"; verified on 1.68.0
     "langchain-core>=0.3",
     "langchain-openai>=0.2",
     "langchain-pinecone>=0.2",

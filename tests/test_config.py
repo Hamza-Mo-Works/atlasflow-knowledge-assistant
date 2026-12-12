@@ -261,3 +261,48 @@ def test_invalid_adaptive_settings_are_rejected(
     monkeypatch.setenv(name, value)
     with pytest.raises(ValidationError):
         make_settings()
+
+
+def test_conversation_and_langsmith_defaults() -> None:
+    s = make_settings()
+    assert (s.history_turns, s.conversation_max_chars) == (4, 4000)
+    assert s.langsmith_project == "atlasflow-assistant"
+    assert s.langsmith_tracing is False and s.langsmith_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("HISTORY_TURNS", "0"), ("HISTORY_TURNS", "11"), ("CONVERSATION_MAX_CHARS", "399")],
+)
+def test_invalid_conversation_settings_are_rejected(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_an_empty_langsmith_project_uses_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_PROJECT", "")
+    assert make_settings().langsmith_project == "atlasflow-assistant"
+
+
+def test_langsmith_endpoint_is_unset_by_default() -> None:
+    assert make_settings().langsmith_endpoint is None
+
+
+def test_langsmith_endpoint_is_read_and_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", " https://eu.api.smith.langchain.com/ ")
+    assert make_settings().langsmith_endpoint == "https://eu.api.smith.langchain.com"
+
+
+def test_an_empty_langsmith_endpoint_means_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", "")
+    assert make_settings().langsmith_endpoint is None
+
+
+@pytest.mark.parametrize("value", ["eu.api.smith.langchain.com", "ftp://eu.api.smith.langchain.com", "eu"])
+def test_a_langsmith_endpoint_that_is_not_an_http_url_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", value)
+    with pytest.raises(ValidationError):
+        make_settings()

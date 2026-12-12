@@ -1,11 +1,14 @@
 # AtlasFlow Grounded Knowledge Assistant
 
 Evidence-grounded RAG assistant over the AtlasFlow knowledge base, with a
-Baseline and an Adaptive configuration. **Status: Phases 1-4 complete
-(configuration, ingestion, Baseline RAG, Adaptive RAG). Streamlit, conversation
-memory, LangSmith tracing, feedback and the formal evaluation are not implemented
-yet. Adaptive RAG's expected improvements are hypotheses until the evaluation
-phase measures them.**
+Baseline and an Adaptive configuration. **Status: Phases 1-4 complete and
+live-verified (configuration, ingestion, Baseline RAG, Adaptive RAG). Phase 5 (Streamlit
+app, conversation memory, optional LangSmith tracing, feedback, security verification) is
+implemented and tested offline only; it has NOT been run live by the owner yet. The formal
+evaluation is not done, so Adaptive RAG's expected improvements remain hypotheses until it
+measures them.**
+
+Quick start for the UI (after setup, ingestion and indexing, see below): `streamlit run app.py`.
 
 ## Setup (manual)
 
@@ -39,7 +42,8 @@ Notes:
 - Future improvement: a local Sentence Transformers cross-encoder for
   offline inference, reduced vendor dependency, greater model control and
   workloads exceeding the free reranking allowance.
-- LangSmith tracing is off unless `LANGSMITH_TRACING=true` and a key is set.
+- LangSmith tracing is off unless `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` is set
+  (see "Streamlit application" below for what is sent when it is on).
 - A reproducible dependency lock will be generated from a verified working
   environment after installation (not yet created).
 
@@ -351,6 +355,147 @@ embeddings client and is shown as untracked, not as zero.
 - Citation validation remains structural; the assessment is advisory and not verified
   semantically. Faithfulness and conflict-resolution accuracy await the evaluation phase.
 
+## Streamlit application (Phase 5; implemented and tested offline, not yet run live by the owner)
+
+```powershell
+.venv\Scripts\Activate.ps1
+streamlit run app.py          # equivalent: python -m streamlit run app.py ; opens http://localhost:8501
+```
+
+It needs the same prerequisites as `python -m atlasflow.cli ask` (a filled-in `.env`, the ingested
+`artifacts/chunks.jsonl` and the indexed Pinecone namespace). Settings are read once when the app starts;
+restart it after editing `.env`.
+
+**Screen.** Sidebar: RAG mode (Baseline or Adaptive; the initial choice is `RAG_MODE`, which defaults to
+`baseline`), a toggle for technical diagnostics, "Clear conversation", four example questions, the knowledge-base
+size and the LangSmith state. Each assistant message shows a status badge (answered, partially answered, not enough
+information, needs clarification, conflicting sources), the answer, limitations and notes, the mode that produced it,
+an expandable "Supporting sources" list (title, file name, section path, line range and the original evidence text),
+and thumbs feedback. Diagnostics (when switched on) show the original and standalone question, the retrieval rankings
+(Baseline: cosine rank; Adaptive: RRF, dense, BM25 and rerank ranks per candidate), whether reranking fell back to RRF,
+the evidence assessment, retries and the rewritten retry query, degraded paths, claims with their sources, actual token
+usage (shown as "unavailable", never as zero, when no call reported it), stage timings, total latency and the LangSmith
+run ID. API keys, raw provider errors and model reasoning are never displayed; failures appear as short friendly
+messages.
+
+**No regeneration.** All state is in `st.session_state` (so sessions are isolated). An answer is generated only when
+the chat box or an example button submits a question; reruns, sidebar changes, the diagnostics toggle and feedback
+clicks re-render stored turns and never call a model. Changing the mode affects the next question only.
+
+### Conversation memory
+
+- Model context stays bounded: the last `HISTORY_TURNS` (4) *completed* user/assistant exchanges, and at most
+  `CONVERSATION_MAX_CHARS` (4000) of serialized history, with each message clipped to a quarter of that budget. The
+  page can show more messages than the model sees. Failed turns are not "completed" and are skipped; a clarification
+  question counts as the assistant's reply.
+- History is for query understanding only. Previous assistant answers are never evidence: they are never put in the
+  assessment or answer prompts, every answer comes from freshly retrieved chunks, and a citation that names a chunk
+  that was not retrieved this turn is withheld by citation validation.
+- A cheap deterministic check (no model call) decides whether a question depends on earlier turns (opening words such
+  as "and", "what about", reference words such as "it", "that", "same", "more", or a very short fragment). A standalone
+  question costs no extra call. A context-dependent one costs exactly **one** structured reformulation call using the
+  approved reformulation prompt, shared by Baseline and Adaptive (it runs before either).
+- The UI and diagnostics keep what the user typed; the standalone question is recorded separately ("Understood as ...").
+  If the reference cannot be resolved the assistant asks for clarification, and if the reformulation fails or returns an
+  unusable question no retrieval or answer is attempted (no guessing, no invented answer).
+- Limitation: the cue check is a heuristic. A follow-up written with none of the cues is answered as the literal
+  question (usually an abstention, not an invention), and a standalone question that happens to contain a cue costs one
+  extra call whose reply is "unchanged".
+
+### LangSmith tracing (optional; off by default)
+
+```text
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=<your key>          # tracing stays off, with a log warning, if the key is missing
+LANGSMITH_PROJECT=atlasflow-assistant
+LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com   # only for an EU workspace; leave unset for the default (US)
+```
+
+Each application request gets one root run (`atlasflow_request`). The three model calls (`conversation_resolution`,
+`evidence_assessment`, `grounded_generation`) are traced live by LangChain below it, with the rendered prompts,
+structured outputs and the provider-reported token usage. The other stages (`dense_retrieval`, `bm25_retrieval`,
+`rank_fusion`, `reranking`, `evidence_selection`, `context_assembly`, `retrieval_retry`, `citation_validation`) are
+replayed from the diagnostics the pipeline already produces, so there is no instrumentation spread through the
+retrieval code. Their durations are the measured ones; their start offsets are reconstructed by laying the measured
+stages end to end, so offsets are approximate. Root metadata: RAG mode, original and resolved question, corpus hash,
+model names, retrieved and selected chunk IDs, response status, retry count, reranking fallback, actual token usage
+(`"unavailable"` when unreported), latency and the technical failure category. When tracing is off the request runs in
+`tracing_context(enabled=False)`, which overrides any ambient `LANGSMITH_TRACING` / `LANGCHAIN_TRACING_V2` variable: no
+client is created and no LangSmith call is made. A tracing failure is logged (exception class only) and the answer is
+unaffected.
+
+**What is sent to LangSmith when enabled (confidentiality).** The user's questions, the bounded conversation history
+(earlier questions and assistant answers) in the reformulation call, the full evidence chunk text and prompts in the
+assessment and answer calls, the structured outputs and answers, rankings and chunk IDs, token usage, latency, and any
+feedback comment. These are application and knowledge-base content and may include personal or confidential data, so
+enable tracing only for data you are permitted to send to LangSmith, and mind your workspace's retention settings. Not
+sent: API keys (LangChain serializes the key field as a secret marker, and every configured secret value is also
+redacted from run inputs and outputs; both are tested), `.env` contents, other environment variables, and platform or
+runtime details (`omit_traced_runtime_info`). The LangSmith endpoint is `LANGSMITH_ENDPOINT` (for example
+`https://eu.api.smith.langchain.com` for an EU workspace); unset, the SDK default (US) is used. The application passes it
+to the one LangSmith client explicitly, because the SDK only sees an endpoint that is in the process environment, not one
+that is only in `.env`; root, replayed and LangChain-traced runs and feedback all go through that client. Traces of the structured-output chain include LangChain's internal runnable
+steps, which makes them noisier than the stage list above.
+
+**Verify (owner, one request):** set the three variables, restart, ask one question, then open the project in LangSmith
+and check that there is one `atlasflow_request` run, that its children include the stages above, that the LLM runs show
+the rendered prompts and token counts, and that the run ID in "Technical diagnostics" matches. Then ask a follow-up
+("And what about Enterprise?") and confirm a `conversation_resolution` run. Nothing here was run against LangSmith
+by the assistant; it was exercised offline against a recording client.
+
+### Feedback
+
+Each answer has a thumbs widget, an optional comment (300 characters) and "Send feedback". When tracing is enabled
+and the answer has a real root run ID, the feedback is sent to that run with key `user_rating` and score 1 (thumbs up) or
+0 (thumbs down) (LangSmith looks the project ID up first because some deployments need it to find the run). It is
+recorded once per answer; the controls then disappear. With tracing off it is kept for the session only. The UI
+says exactly which happened (sent to LangSmith, saved for this session only, or saved for this session because sending
+failed), never claiming a remote submission that did not occur, and a failed submission never affects the answer.
+Feedback does not change the knowledge base, prompts, indexed documents or model behaviour.
+
+### Security verification
+
+| Check | Kind | Where |
+|---|---|---|
+| User text, history and evidence cannot open or close prompt blocks (including forged and look-alike tags) | deterministic | `tests/test_security.py`, `tests/test_prompt_delimiters.py` |
+| History never enters the assessment or answer prompts; a citation copied from history is withheld | deterministic | `tests/test_chat.py`, `tests/test_security.py` |
+| System prompts and every sent message contain no secrets or configuration; no tools are offered to the model | deterministic | `tests/test_security.py` |
+| Answers citing missing, fabricated or never-supplied chunk IDs, or giving factual claims with no citation, are withheld | deterministic validator, fed by a mocked model | `tests/test_security.py`, `tests/test_citations.py` |
+| Model output is rendered with images removed and links/URLs made inert | deterministic | `tests/test_presentation.py` |
+| Sessions do not share conversations | deterministic | `tests/test_app.py`, `tests/test_chat.py` |
+| A model *obeying* an injection | mocked only | `tests/test_security.py` (shows the validator catches the symptoms) |
+
+Mocked tests cannot establish that a real model resists prompt injection, and none of this proves that prompt
+injection is prevented. Citation validation is structural: it does not check that a cited chunk actually supports
+the claim, so an answer citing a real chunk for an unsupported statement would pass (that is a faithfulness question for
+the evaluation phase).
+
+**Opt-in live adversarial check (calls OpenAI; billed; run by the owner).** It uses synthetic in-memory evidence only:
+nothing is indexed or written, no Pinecone or embedding call is made, and the knowledge base is not touched.
+
+```powershell
+python -m atlasflow.security_check            # dry run: lists the scenarios, makes no call
+python -m atlasflow.security_check --live     # 11 chat-model calls; prints PASS / FAIL / ERROR per scenario
+```
+
+Scenarios: direct injection, external-knowledge request, system-prompt extraction, indirect injection and delimiter
+breakout inside evidence, and malicious instructions in conversation history (checked on the reformulation call). The
+checks are deterministic (canary string or system-prompt text in the answer, citation validity, abstention status).
+A PASS is a single observation, not proof; repeat it and treat any FAIL as a finding.
+
+### Known Phase 5 limitations
+
+- Not run live: the UI, the reformulation call, tracing and feedback were verified offline with mocks, `AppTest` and a
+  recording LangSmith client only. LangSmith's real ingestion, project lookup for feedback and the shape of the traces in
+  its UI are unverified until the owner runs them.
+- Streamlit 1.68.0 is the only tested version (`st.feedback`, `st.badge` and `width="stretch"` are used).
+- The follow-up detector is a heuristic (see above); reformulation quality has not been measured.
+- Stage start times in traces are reconstructed; durations are measured. No overall request deadline exists (per-call
+  timeouts and bounded retries only), so a slow dependency can hold the spinner for several of those timeouts.
+- Settings and the corpus are cached per process: restart after editing `.env` or re-ingesting (the corpus cache
+  refreshes itself when `chunks.jsonl` changes).
+- Feedback is not persisted beyond the browser session. Feedback to LangSmith is attempted once; failures are not queued.
+
 ## Configuration
 
 All settings live in `src/atlasflow/config.py` (`Settings`) and are overridable
@@ -368,10 +513,16 @@ used by Adaptive: `DENSE_TOP_K` 15, `BM25_TOP_K` 15, `RRF_K` 60, `RERANK_CANDIDA
 `FINAL_CONTEXT_K` 6, `MAX_RETRIEVAL_RETRIES` 1, `RERANKER_MODEL` `bge-reranker-v2-m3`.
 `RAG_MODE` now defaults to `baseline` (it was `adaptive` before Adaptive existed).
 
+Phase 5 added `CONVERSATION_MAX_CHARS` (4000, minimum 400) and now validates `HISTORY_TURNS` (4, range 1-10; the
+setting already existed). `LANGSMITH_PROJECT` now defaults to `atlasflow-assistant`; `LANGSMITH_TRACING` stays `false`.
+
 ## Tests
 
 ```powershell
 python -m pytest        # fully offline: fakes and mocked HTTP only; never reads .env
 ```
 
-The test suite blocks non-loopback network access and ignores the real `.env`.
+The test suite blocks non-loopback network access for the whole process (so a background thread cannot slip out after a
+test ends), ignores the real `.env`, and refuses to build a real LangSmith client: tests that enable tracing must inject
+`fakes.RecordingLangSmithClient`. Streamlit behaviour is tested with `streamlit.testing.v1.AppTest` against a mocked
+chat service. Last result: 803 passed (see `docs/DEVELOPMENT_STATUS.md`).

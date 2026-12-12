@@ -237,3 +237,34 @@ def test_a_retry_request_without_a_query_is_rejected_by_the_real_parser(
     with pytest.raises(GenerationError) as raised:
         assess_evidence("q", evidence, build_catalog(), settings, retry_available=True)
     assert raised.value.kind == "malformed_output"
+
+
+def test_a_real_chat_model_call_is_traced_with_rendered_io_and_usage_but_no_credentials(
+    server: FakeOpenAIServer,
+    settings_factory: SettingsFactory,
+    evidence: list[RetrievedChunk],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real ChatOpenAI + LangChain tracer under our root run (recording client, no network)."""
+    from fakes import RecordingLangSmithClient
+    from helpers import FAKE_OPENAI_KEY, FAKE_PINECONE_KEY
+
+    from atlasflow import tracing
+
+    traced = settings_factory(
+        **RAG_SETTINGS, api_max_retries=0, langsmith_tracing=True, langsmith_api_key="ls-test-FAKE-0123456789"
+    )
+    recording = RecordingLangSmithClient.create()
+    monkeypatch.setattr(tracing, "get_client", lambda settings: recording)
+    with tracing.request_trace(traced, inputs={"question": "q"}, metadata={}) as handle:
+        generate_answer("How long are logs kept?", evidence, traced)
+        root_id = handle.run_id
+    runs = [run for run in recording.created if run["name"] != tracing.ROOT_RUN_NAME]
+    chain = next(run for run in runs if run["name"] == "grounded_generation")
+    assert str(chain["parent_run_id"]) == root_id  # nested under the application's root run
+    payload = json.dumps([recording.created, recording.updated], default=str)
+    assert "How long are logs kept?" in payload and "Logs are kept 365 days." in payload  # rendered input is inspectable
+    assert "Audit logs are kept for 365 days." in payload  # ...and so is the structured output
+    assert '"total_tokens": 160' in payload or "'total_tokens': 160" in payload  # actual provider-reported usage
+    assert FAKE_OPENAI_KEY not in payload and FAKE_PINECONE_KEY not in payload  # credentials are never traced
+    assert "Bearer" not in payload

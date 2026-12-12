@@ -57,8 +57,15 @@ def test_no_delimiter_tag_survives_escaping(name: str, attack: str) -> None:
     assert "before " in escaped and " after" in escaped  # the surrounding text is untouched
 
 
-def test_all_four_delimiters_are_supported_explicitly() -> None:
-    assert set(DELIMITER_NAMES) == {"evidence_chunk", "evidence_assessment", "evidence", "user_question"}
+def test_all_five_delimiters_are_supported_explicitly() -> None:
+    # Phase 5 added ``conversation_history`` (the reformulation prompt's untrusted history block).
+    assert set(DELIMITER_NAMES) == {
+        "evidence_chunk",
+        "evidence_assessment",
+        "evidence",
+        "user_question",
+        "conversation_history",
+    }
     for name in DELIMITER_NAMES:
         assert neutralize_delimiters(f"<{name}>x</{name}>") == f"&lt;{name}>x&lt;/{name}>"
 
