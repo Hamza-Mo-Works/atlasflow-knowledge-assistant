@@ -48,6 +48,7 @@ def make_meta(
     date: DocumentDate | None = None,
     related: list[RelatedDocument] | None = None,
     authority: AuthorityInfo | None = None,
+    status: str = "current",
 ) -> DocumentMeta:
     return DocumentMeta(
         doc_id=doc_id,
@@ -56,7 +57,7 @@ def make_meta(
         category="test-category",
         source_type="guide",
         authority=authority or AuthorityInfo(level="standard", basis="inferred"),
-        status=StatusInfo(value="current", basis="inferred"),
+        status=StatusInfo(value=status, basis="inferred"),  # type: ignore[arg-type]
         date=date,
         topics=["testing"],
         related_documents=related or [],
@@ -103,20 +104,23 @@ def make_chunk(
     status: str = "current",
     authority_level: str = "standard",
     doc_date: str | None = None,
+    section_path: list[str] | None = None,
+    authoritative_for: list[str] | None = None,
 ) -> Chunk:
     """A valid canonical chunk whose hash and ID fields are consistent."""
     doc_id = f"doc-{doc_number:02d}"
     doc_title = title or f"Document {doc_number}"
     section = f"Section {ordinal}"
     body = text if text is not None else f"Body text for {doc_id} section {ordinal} about topic{ordinal}."
-    embedding_text = f"{doc_title}\n{section}\n\n{body}"
+    path = section_path if section_path is not None else [doc_title, section]
+    embedding_text = "\n".join(path) + f"\n\n{body}"
     line_start = 1 + ordinal * 6
     return Chunk(
         chunk_id=f"{doc_id}:c{ordinal:03d}",
         doc_id=doc_id,
         filename=f"{doc_id}.md",
         doc_title=doc_title,
-        section_path=[doc_title, section],
+        section_path=list(path),
         chunk_index=ordinal,
         part_index=0,
         part_count=1,
@@ -129,7 +133,11 @@ def make_chunk(
         category="test-category",
         source_type="guide",
         authority_level=authority_level,
-        authoritative_for=["billing"] if authority_level == "authoritative" else [],
+        authoritative_for=(
+            authoritative_for
+            if authoritative_for is not None
+            else ["billing"] if authority_level == "authoritative" else []
+        ),
         status=status,
         doc_date=doc_date,
         doc_date_kind="last_updated" if doc_date else None,
@@ -160,3 +168,23 @@ RAG_SETTINGS = {
     "chat_model": "test-chat-model",
     "embedding_dimensions": 64,
 }
+
+
+def make_assessment(**overrides: object):
+    """A valid ``EvidenceAssessment`` (sufficient, no retry) with optional overrides."""
+    from atlasflow.schemas import EvidenceAssessment
+
+    values: dict[str, object] = {
+        "temporal_intent": "unspecified",
+        "evidence_status": "sufficient",
+        "relevant_chunk_ids": [],
+        "missing_information": [],
+        "conflicting_chunk_ids": [],
+        "conflict_resolved": False,
+        "needs_retry": False,
+        "rewritten_query": None,
+        "clarification_question": None,
+        "rationale": "The evidence covers the question.",
+    }
+    values.update(overrides)
+    return EvidenceAssessment(**values)  # type: ignore[arg-type]

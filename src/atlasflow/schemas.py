@@ -1,7 +1,8 @@
 """Pydantic schemas shared across the application.
 
 Phase 2 defines the document metadata manifest and chunk schemas. Phase 3 adds
-the retrieval, structured-LLM-output and answer schemas.
+the retrieval, structured-LLM-output and answer schemas. Phase 4 adds the Adaptive RAG
+evidence-assessment schema and the per-request diagnostics.
 
 Provenance rule: every classification that is not copied from the source
 text must be marked ``basis="inferred"``. ``basis="explicit"`` requires a
@@ -231,6 +232,179 @@ class LLMAnswer(_Frozen):
     )
 
 
+class TokenUsage(_Frozen):
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+
+
+# --- Adaptive RAG: evidence assessment (structured LLM output) ---
+
+TemporalIntent = Literal["current", "historical", "unspecified"]
+AssessmentStatus = Literal["sufficient", "partial", "insufficient", "ambiguous", "conflicting"]
+
+
+class EvidenceAssessment(_Frozen):
+    """The evidence-assessment reply: advisory only, never a source of facts.
+
+    Every field is required (the optional ones are nullable) so the schema works with
+    OpenAI strict structured output. Chunk IDs are checked against the supplied evidence
+    by ``rag.assessment.validate_assessment``.
+    """
+
+    temporal_intent: TemporalIntent = Field(
+        description="current, historical, or unspecified: the time frame the question asks about."
+    )
+    evidence_status: AssessmentStatus = Field(
+        description="sufficient: the evidence covers every essential part. partial: a material part "
+        "is missing. insufficient: the evidence cannot support an answer. ambiguous: clarification "
+        "from the user is needed. conflicting: relevant contradictions remain unresolved."
+    )
+    relevant_chunk_ids: list[str] = Field(
+        description="IDs of supplied evidence chunks that are relevant to the question."
+    )
+    missing_information: list[str] = Field(
+        description="Specific facts, conditions or exceptions the question needs but the evidence lacks."
+    )
+    # Conflict semantics (shared with LLMAnswer.conflict_resolved; enforced by
+    # rag.assessment.consistent_conflict_resolved). These are comments, not docstrings, so the
+    # approved wire schema sent to the model is unchanged.
+    #   conflicting_chunk_ids: chunks whose statements APPEAR incompatible for this question,
+    #     whether or not the incompatibility is later reconciled. Facts that apply to different
+    #     periods, plans or scopes are not automatically a conflict.
+    #   conflict_resolved: true only if such an incompatibility was identified AND reconciled by
+    #     relevant scope, documented precedence or effective dates. False when nothing was
+    #     identified, and always false when evidence_status is "conflicting" (unresolved).
+    conflicting_chunk_ids: list[str] = Field(
+        description="IDs of supplied evidence chunks whose statements contradict each other."
+    )
+    conflict_resolved: bool = Field(
+        description="True only if conflicting statements are resolved by scope, date, precedence or "
+        "contractual conditions shown in the evidence."
+    )
+    needs_retry: bool = Field(
+        description="True only when one more retrieval attempt could address a specific evidence gap."
+    )
+    rewritten_query: str | None = Field(
+        description="One concise search query targeting the missing evidence; required when "
+        "needs_retry is true, otherwise null."
+    )
+    clarification_question: str | None = Field(
+        description="What the user must clarify, when clarification is necessary; otherwise null."
+    )
+    rationale: str = Field(description="Concise, evidence-based rationale (no extended reasoning).")
+
+    @model_validator(mode="after")
+    def _retry_needs_a_query(self) -> "EvidenceAssessment":
+        if self.needs_retry and not (self.rewritten_query or "").strip():
+            raise ValueError("needs_retry requires a non-empty rewritten_query")
+        return self
+
+
+# --- Adaptive RAG: per-request diagnostics (observability; LangSmith integration comes later) ---
+
+SelectionOrigin = Literal["seed", "retry_seed", "expansion", "retry_expansion"]
+ExpansionKind = Literal["governing_source", "exception_or_condition", "parent_context"]
+
+
+class RankedHit(_Frozen):
+    """One hit from a single retriever (dense or BM25): its own rank and raw score."""
+
+    chunk_id: str
+    rank: int
+    score: float
+
+
+class FusedCandidate(_Frozen):
+    """One candidate after Reciprocal Rank Fusion, with each retriever's own rank and score kept."""
+
+    chunk_id: str
+    rrf_rank: int
+    rrf_score: float
+    dense_rank: int | None = None
+    dense_score: float | None = None  # raw cosine similarity
+    bm25_rank: int | None = None
+    bm25_score: float | None = None  # raw BM25 score; not comparable with the dense score
+
+
+class RerankedChunk(_Frozen):
+    chunk_id: str
+    rank: int
+    score: float  # the reranker's own score, exactly as returned
+
+
+class RerankDiagnostics(_Frozen):
+    """What reranking did. ``fallback`` means the RRF order was used instead (never silent)."""
+
+    model: str
+    attempted: bool
+    used: bool  # True when the reranker's order was applied
+    fallback: bool
+    failure_category: str | None = None  # sanitized category, never a provider message
+    candidate_count: int = 0
+    rerank_units: int | None = None  # as reported by Pinecone, when reported
+    results: list[RerankedChunk] = Field(default_factory=list)  # empty on fallback: no invented scores
+
+
+class ExpansionDecision(_Frozen):
+    doc_id: str
+    chunk_id: str | None  # None when no relevant chunk was found in the document
+    kind: ExpansionKind
+    admitted: bool
+    detail: str  # why it was proposed, or why it was not admitted
+
+
+class ContextEntry(_Frozen):
+    """A chunk in the final evidence, with why it is there. Scores are kept separate from reasons."""
+
+    chunk_id: str
+    origin: SelectionOrigin
+    reasons: list[str]
+    protected: bool = False  # evidence needed to resolve a conflict is never silently truncated
+    authoritative_for_question: bool = False
+    rrf_rank: int | None = None
+    rrf_score: float | None = None
+    rerank_rank: int | None = None
+    rerank_score: float | None = None
+
+
+class RetrievalAttempt(_Frozen):
+    query: str
+    kind: Literal["original", "retry"]
+    dense: list[RankedHit] = Field(default_factory=list)  # raw cosine similarity
+    bm25: list[RankedHit] = Field(default_factory=list)  # raw BM25 score; not comparable with dense
+    fused: list[FusedCandidate] = Field(default_factory=list)
+    rerank: RerankDiagnostics | None = None
+    seed_chunk_ids: list[str] = Field(default_factory=list)
+    expansion_decisions: list[ExpansionDecision] = Field(default_factory=list)
+    temporal_intent: TemporalIntent = "unspecified"  # heuristic used for this attempt's selection
+
+
+class AssessmentRecord(_Frozen):
+    stage: Literal["initial", "reassessment"]
+    assessment: EvidenceAssessment | None = None
+    failure: str | None = None  # sanitized failure category when no valid assessment was obtained
+    retry_decision: str | None = None  # why a requested retry was or was not executed
+    usage: TokenUsage | None = None
+
+
+class AdaptiveDiagnostics(_Frozen):
+    """Everything needed to inspect (and later trace or evaluate) one Adaptive request."""
+
+    mode: Literal["adaptive"] = "adaptive"
+    attempts: list[RetrievalAttempt] = Field(default_factory=list)
+    context: list[ContextEntry] = Field(default_factory=list)
+    dropped_chunk_ids: list[str] = Field(default_factory=list)
+    assessments: list[AssessmentRecord] = Field(default_factory=list)
+    retry_count: int = 0
+    rewritten_query: str | None = None
+    degraded: list[str] = Field(default_factory=list)  # documented degraded paths taken
+    token_usage_by_stage: dict[str, TokenUsage] = Field(default_factory=dict)
+    token_usage_complete: bool = True  # False when a model call reported no usage
+    # Embedding token usage is not reported by the embeddings client, so it is not tracked.
+    embedding_usage_tracked: bool = False
+
+
 # --- Application answer (LLM output enriched with canonical source metadata) ---
 
 
@@ -252,12 +426,6 @@ class VerifiedClaim(_Frozen):
 
     text: str
     chunk_ids: list[str]
-
-
-class TokenUsage(_Frozen):
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
 
 
 class PipelineError(_Frozen):
@@ -286,3 +454,5 @@ class AnswerResult(_Frozen):
     error: PipelineError | None = None
     timings_ms: dict[str, float] = Field(default_factory=dict)
     token_usage: TokenUsage | None = None
+    diagnostics: AdaptiveDiagnostics | None = None  # Adaptive mode only; Baseline leaves it None
+

@@ -182,3 +182,58 @@ def test_http_errors_are_classified(
         generate_answer("q", evidence, settings)
     assert raised.value.kind == kind
     assert "sk-test-FAKE" not in str(raised.value) and "sk-test-FAKE" not in raised.value.detail
+
+
+# --- Adaptive evidence assessment (Phase 4) ---
+
+
+def test_assessment_request_uses_strict_structured_output_and_its_own_token_budget(
+    server: FakeOpenAIServer, settings_factory: SettingsFactory, evidence: list[RetrievedChunk]
+) -> None:
+    from adaptive_corpus import build_catalog
+    from helpers import make_assessment
+
+    from atlasflow.rag.assessment import assess_evidence
+
+    settings = settings_factory(
+        **RAG_SETTINGS, api_max_retries=0, answer_max_output_tokens=777, assessment_max_output_tokens=555
+    )
+    expected = make_assessment(
+        temporal_intent="current",
+        evidence_status="partial",
+        relevant_chunk_ids=["doc-01:c000"],
+        needs_retry=True,
+        rewritten_query="Enterprise audit retention",
+    )
+    server.chat_reply = server.completion(expected.model_dump_json())
+    result = assess_evidence(
+        "How long are logs kept?", evidence, build_catalog(), settings, retry_available=True
+    )
+    (path, body) = server.requests[0]
+    assert path.endswith("/chat/completions")
+    assert body["max_completion_tokens"] == 555  # the assessment budget, not the answer budget (777)
+    assert "temperature" not in body and "max_tokens" not in body
+    schema = body["response_format"]["json_schema"]
+    assert schema["strict"] is True and schema["name"] == "EvidenceAssessment"
+    assert set(schema["schema"]["required"]) == set(schema["schema"]["properties"])
+    assert [m["role"] for m in body["messages"]] == ["system", "user"]
+    assert "evidence assessment component" in body["messages"][0]["content"]
+    assert "How long are logs kept?" in body["messages"][1]["content"]
+    assert result.assessment.needs_retry and result.assessment.rewritten_query == "Enterprise audit retention"
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (120, 40)
+
+
+def test_a_retry_request_without_a_query_is_rejected_by_the_real_parser(
+    server: FakeOpenAIServer, settings_factory: SettingsFactory, evidence: list[RetrievedChunk]
+) -> None:
+    from adaptive_corpus import build_catalog
+    from helpers import make_assessment
+
+    from atlasflow.rag.assessment import assess_evidence
+
+    settings = settings_factory(**RAG_SETTINGS, api_max_retries=0)
+    bad = make_assessment().model_dump(mode="json") | {"needs_retry": True, "rewritten_query": None}
+    server.chat_reply = server.completion(json.dumps(bad))
+    with pytest.raises(GenerationError) as raised:
+        assess_evidence("q", evidence, build_catalog(), settings, retry_available=True)
+    assert raised.value.kind == "malformed_output"

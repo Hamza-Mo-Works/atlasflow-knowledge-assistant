@@ -8,6 +8,7 @@ import pytest
 from helpers import ALPHA_MD, BETA_MD, make_manifest, make_meta
 
 from atlasflow import chunk_store, clients, errors
+from atlasflow.retrieval import bm25, evidence
 from atlasflow.config import Settings, get_settings
 from atlasflow.schemas import AuthorityInfo, DocumentDate, Manifest, RelatedDocument
 
@@ -23,6 +24,8 @@ def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     clients.reset_default_clients()
     chunk_store._cache.clear()
+    bm25._cache.clear()
+    evidence._catalog_cache.clear()
     monkeypatch.setattr(errors, "_sleep", lambda seconds: None)  # no real retry backoff
     yield
     get_settings.cache_clear()

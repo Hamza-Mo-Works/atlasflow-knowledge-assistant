@@ -60,7 +60,8 @@ class Settings(BaseSettings):
     reranker_model: str = "bge-reranker-v2-m3"  # Pinecone managed reranker
 
     # --- Pipeline ---
-    rag_mode: Literal["baseline", "adaptive"] = "adaptive"
+    # Baseline stays the default until the comparative evaluation supports changing it.
+    rag_mode: Literal["baseline", "adaptive"] = "baseline"
     dense_top_k: int = Field(default=15, gt=0)
     bm25_top_k: int = Field(default=15, gt=0)
     rerank_candidates: int = Field(default=20, gt=0)
@@ -80,6 +81,21 @@ class Settings(BaseSettings):
     # Upper bound on generated tokens. Reasoning models count hidden reasoning tokens
     # against this limit, so keep it generous; a truncated reply fails safely.
     answer_max_output_tokens: int = Field(default=3000, gt=0)
+
+    # --- Adaptive RAG (Phase 4) ---
+    # Extra evidence chunks (governing source, exceptions, parent context) allowed on top of
+    # the FINAL_CONTEXT_K reranked seed chunks.
+    adaptive_max_expansion_chunks: int = Field(default=4, ge=0, le=10)
+    # Hard cap on the evidence chunks given to the model in Adaptive mode (seeds + expansion).
+    adaptive_max_context_chunks: int = Field(default=10, gt=0)
+    # Cap on the summed ``token_count`` of Adaptive evidence chunks (chunk content only; the
+    # per-chunk metadata lines are not counted). Chunks here are at most a few hundred tokens.
+    adaptive_evidence_token_budget: int = Field(default=3000, gt=0)
+    # Output budget for the evidence-assessment call (reasoning models count hidden reasoning).
+    assessment_max_output_tokens: int = Field(default=2000, gt=0)
+    # Per-call deadline for Pinecone reranking. Reranking is optional (RRF fallback), so it
+    # gets a shorter deadline than REQUEST_TIMEOUT_S.
+    rerank_timeout_s: float = Field(default=10.0, gt=0)
 
     # --- Guardrails, memory, runtime ---
     max_query_chars: int = Field(default=1000, gt=0)
@@ -109,6 +125,8 @@ class Settings(BaseSettings):
             raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_MAX_TOKENS")
         if self.final_context_k > self.rerank_candidates:
             raise ValueError("FINAL_CONTEXT_K must not exceed RERANK_CANDIDATES")
+        if self.adaptive_max_context_chunks < self.final_context_k:
+            raise ValueError("ADAPTIVE_MAX_CONTEXT_CHUNKS must not be smaller than FINAL_CONTEXT_K")
 
         limits = EMBEDDING_MODEL_LIMITS.get(self.embedding_model)
         if limits is None:

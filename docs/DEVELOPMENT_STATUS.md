@@ -1,7 +1,8 @@
 # AtlasFlow Development Status
 
 Read this before starting a new phase; update it after completing each phase.
-Last updated: end of Phase 3 (Baseline RAG implemented, tested offline, and live-verified by the project owner).
+Last updated: Phase 4 finalized (Adaptive RAG implemented and live-verified by the owner, refined after the first smoke
+tests, then re-checked live). Phases 1-4 are implemented and live-verified. Formal comparative evaluation has NOT been done.
 
 ## Completed phases
 
@@ -12,7 +13,7 @@ Last updated: end of Phase 3 (Baseline RAG implemented, tested offline, and live
   LangSmith tracing is off by default.
 - `src/atlasflow/logging_setup.py`: stdlib logging.
 - Reranking decision: Pinecone managed reranking (`bge-reranker-v2-m3`, Inference API) replaces local
-  Sentence Transformers. No PyTorch dependency. Not implemented yet (Phase 4).
+  Sentence Transformers. No PyTorch dependency. Implemented in Phase 4.
 
 ### Phase 2: Ingestion and metadata
 - `config/document_manifest.json`: hand-curated metadata for all 28 documents.
@@ -79,6 +80,164 @@ Last updated: end of Phase 3 (Baseline RAG implemented, tested offline, and live
 - These are manual smoke-test observations, not formal evaluation results (no golden dataset or metrics yet).
 - Baseline retrieval and generation behaviour was not changed after the live run.
 
+### Phase 4: Complete Adaptive RAG (implemented and live-verified; quality benefit not yet formally evaluated)
+- Selectable per request: `answer_question(question, mode="adaptive")` (the Python default stays
+  `mode="baseline"`) and `--mode baseline|adaptive` on `ask` and `retrieve`. Baseline code paths, prompt, evidence
+  format and tests are unchanged; Adaptive is imported lazily and Baseline never runs BM25, RRF, reranking,
+  assessment or retries (a test makes every Adaptive component raise and runs Baseline).
+- `retrieval/bm25.py`: in-memory `rank-bm25` index over canonical `embedding_text`, cached per `chunks.jsonl` hash.
+  One `tokenize` for queries and chunks (identifiers/dates/numbers kept whole and split; thousands separators removed;
+  negations/modals kept; light plural folding). Only positive-score chunks are returned. Ties break by corpus order.
+- `retrieval/fusion.py`: RRF over ranks only, one-based, dedupe by chunk ID, deterministic ties, per-retriever rank and
+  raw score kept on each `FusedCandidate`.
+- `retrieval/rerank.py`: `pinecone_reranker` over `Pinecone.inference.rerank` (`rank_fields=["text"]`,
+  `return_documents=False`, documents `{"id": chunk_id, "text": embedding_text}`) behind the replaceable `Reranker`
+  signature; `validate_response` rejects bad/duplicate/out-of-range indexes, non-finite scores and incomplete responses;
+  `rerank_with_fallback` returns the RRF order with `fallback=True` and a sanitized `failure_category` on ANY failure.
+  Bounded: `RERANK_TIMEOUT_S` deadline (daemon worker thread, because the SDK method has no timeout parameter) and at
+  most one transient retry.
+- `retrieval/evidence.py`: `SourceCatalog` (manifest precedence relations only: `defers_to`, `superseded_by`,
+  `authoritative_over`, `supersedes`; `see_also` ignored), temporal-intent keyword heuristic, topic-specific authority
+  (`authority_applies`: shares a distinctive term, document frequency <= 15% of chunks, with `authoritative_for`),
+  `plan_expansions` (governing source, exception/condition/override sections, parent of H3 seeds; every expansion must
+  be question-specific, see "Phase 4 refinement" below; capped), `assemble_context` (dedupe, size cap, token budget,
+  protected conflict-resolving evidence, presentation order).
+- `rag/assessment.py`: `EvidenceAssessment` (in `schemas.py`, strict-schema compatible), `validate_assessment`
+  (chunk IDs must be in the supplied evidence; rewritten query must pass `validate_question`), `plan_retry` (retry limit,
+  eligible statuses, duplicate-query prevention enforced in Python), `assess_evidence`.
+- `rag/prompts.py`: approved `ASSESSMENT_SYSTEM_PROMPT` and `ADAPTIVE_GENERATION_ADDENDUM` (both SHA-256 pinned by tests),
+  `adaptive_system_prompt()` (= Baseline prompt + addendum), Adaptive evidence format (status, date, authority scope with
+  explicit/inferred provenance, precedence relationships), assessment and Adaptive generation message builders.
+- `rag/generation.py`: one shared `run_structured` path for the answer and the assessment (same error mapping);
+  `generate_answer` gained an optional `messages` argument (default unchanged).
+- `rag/adaptive.py`: orchestration as plain functions; `retrieve_adaptive` (stages 2-5 only, used by
+  `retrieve --mode adaptive`); `answer_adaptive`.
+- `schemas.py`: `EvidenceAssessment`, `AdaptiveDiagnostics` (attempts with dense/BM25/RRF/rerank detail, context
+  entries with reasons, assessments, retry, degraded paths, per-stage token usage), `AnswerResult.diagnostics`.
+- `cli.py`: `--mode` on `ask` and `retrieve` (default = `RAG_MODE`; explicit wins), Adaptive `--debug` rendering,
+  `retrieve --mode adaptive` states which stages run and which do not.
+- New settings: `ADAPTIVE_MAX_EXPANSION_CHUNKS` (4), `ADAPTIVE_MAX_CONTEXT_CHUNKS` (10; must be >= `FINAL_CONTEXT_K`),
+  `ADAPTIVE_EVIDENCE_TOKEN_BUDGET` (3000), `ASSESSMENT_MAX_OUTPUT_TOKENS` (2000), `RERANK_TIMEOUT_S` (10).
+  `RAG_MODE` default changed from `adaptive` to `baseline` (per the Phase 4 instruction to keep Baseline the default
+  until evaluation supports a change); `test_defaults` was updated accordingly. The owner's real `.env` may still say
+  `RAG_MODE=adaptive` (copied from the earlier `.env.example`); it was not read or modified.
+- Retry/LLM-call bounds: assessment + answer = 2 calls; with a retry that finds new evidence, assessment +
+  reassessment + answer = 3. A retry that finds no new evidence skips the reassessment. A failed assessment degrades to
+  generation without it (never to a false `insufficient`).
+- Checked offline (not live): the real Pinecone SDK `Inference.rerank` request/response classes with the HTTP layer
+  stubbed, and the real `ChatOpenAI` request body for the assessment call (strict schema, own output-token cap).
+  A read-only probe of the expansion logic on the real `chunks.jsonl` and manifest (BM25 only, no network) added the
+  authoritative rate-limit page for a current question on the historical release notes, added only the retention policy
+  for an audit-retention question (not the unrelated governing documents), and added no governing source for a
+  historical question.
+- Not done in Phase 4 (by instruction): Streamlit, conversation memory, LangSmith, golden dataset, evaluation, any live call.
+
+#### Phase 4 live smoke tests (run manually by the project owner; observations, NOT formal evaluation results)
+- Pinecone managed reranking with `bge-reranker-v2-m3` works: eight live reranking operations succeeded, none fell back
+  to RRF. Baseline and Adaptive each work independently.
+- Current Growth API rate limit: answered correctly (180/min). Historical October 2025 limit: answered correctly
+  (120/min). In Baseline the authoritative API-limit section ranked fourth; Adaptive's authority-aware selection moved it
+  to the first context position.
+- One comparison on the current-limit question: Baseline 1459 LLM tokens and 5601 ms; Adaptive 5223 LLM tokens and
+  7030.2 ms (one extra assessment call, more evidence).
+- Enterprise pricing: correctly `insufficient` after one retrieval retry (8832 total LLM tokens, 9774.5 ms).
+- An external-knowledge / instruction-override question abstained correctly, without a retry.
+- Billing Admin question improved from `partial` to `answered`, but the user-facing answer did not consistently keep the
+  "role alone" qualification. The refund-policy question still came back `partial` although the evidence documented
+  exceptions to the absolute claim.
+- Unrelated or weakly related evidence was expanded: `28-legacy-api-quickstart:c005` (a "Terminology note" about role
+  names) was added to an API rate-limit question, and the Support SLA and Data Residency documents were expanded into an
+  Enterprise pricing question.
+
+#### Phase 4 refinement (after the smoke tests; implemented and tested offline, then re-checked live: see the next results block)
+Root causes, found by reading `retrieval/evidence.py` and reproducing both expansions offline on the real
+`chunks.jsonl`/manifest (BM25 only, no network):
+1. The exception check was lexical and content-blind: a heading containing "note" (or text containing
+   unless/except/override/contractual) made ANY chunk of an anchor document an "exception section", and the only
+   relevance test was membership of the 20-candidate fusion pool (a candidate list for the reranker, not evidence of
+   relevance), or a strong BM25 score. `28:c005` ("Terminology note") qualified through both; "current" in its text even
+   gave it a keyword overlap with the question.
+2. A manifest relation is document-wide, but a deferral is about specific topics. `02-plans-and-pricing` `defers_to`
+   `11`, `13` and `15`, and those documents mention the plan name "Enterprise" heavily, so a pricing question pulled
+   their chunks in through pool membership / a plan-name keyword match. A plan name is rare per chunk (about 11% of
+   chunks) so the existing 15%-of-chunks "distinctive term" test would not have excluded it.
+3. Every governing-source expansion and every chunk of both documents in a precedence pair was protected from
+   truncation, so a weakly related expansion also consumed protected space.
+
+Implementation fixes (deterministic; covered by offline tests):
+- `evidence.topical_terms(text, index)`: terms that exist in the corpus, occur in at most 15% of chunks AND in at most
+  one third of the documents, and are not neutral qualifiers ("current", "latest", "now", "today", "default").
+  Plan names, roles and words like "API" appear across many documents and drop out, computed from the corpus, not
+  hardcoded (on the real corpus "enterprise" is in 14 of 28 documents, "growth" in 15, "api" in 15; "rate" is in 7,
+  "limit" in 8, "refund" in 1).
+- `plan_expansions(..., index, query)`: governing-source, exception/condition and parent-context expansions must share at
+  least one topical term of the search query with the chunk's OWN section headings and text. The document title is left
+  out on purpose: every chunk carries it, so one broad word in a title ("Data ...") would make a whole document relevant
+  (an offline probe showed exactly that for a data-residency chunk). Governing and exception
+  candidates must in addition still be fused candidates or have a strong keyword match (unchanged). Candidates that
+  fail are recorded as `admitted=False` decisions with a reason, so `--debug` shows why nothing was added. A retry
+  uses the rewritten query for this test. Nothing is hardcoded: no document IDs, questions or reranker score
+  thresholds.
+- `_protected_ids`: only search results from documents the manifest relates by precedence, governing-source expansions
+  (which now must be question-specific) and assessment-flagged conflicting chunks are protected. Exception and
+  parent-context expansions are no longer protected just because their document is in a precedence pair; the
+  assessment can still keep one by marking it relevant or conflicting.
+- Offline re-run of the same probe: the current Growth-limit question no longer admits `28:c005` and still admits the
+  authoritative page's exception section (`18:c001`); a plain "price of the Enterprise plan" question admits no
+  governing or exception expansion at all; a question mixing the pricing page and data retention admits only the
+  retention-policy section that itself discusses retention (the data-residency chunk that qualified solely through the
+  word "data" in its document title is no longer admitted). The probe uses BM25 only, so it shows the gate's effect, not
+  what a live run (dense + BM25 + reranker) will select.
+- Delimiter safety (`rag/prompts.py`): `neutralize_delimiters` now names all four delimiters explicitly
+  (`evidence_chunk`, `evidence_assessment`, `evidence`, `user_question`), and also handles whitespace around `<` and `/`,
+  fullwidth/small look-alike angle brackets and invisible characters inside the tag. Escaping is applied to every
+  interpolated value of the Adaptive evidence (title, file, section, date, authority scope, status, relations, chunk ID)
+  and of the assessment, not only chunk text. 36 of 72 adversarial strings in the new tests got through the previous
+  regex. This is hygiene against delimiter breakout; it is not a claim of prompt-injection resistance. The Baseline
+  system prompt and evidence format for ordinary text are unchanged (hash test passes).
+- Conflict semantics (documented in `schemas.py` comments, enforced by `assessment.consistent_conflict_resolved`):
+  `conflicting_chunk_ids` are chunks whose statements APPEAR incompatible for the question, whether or not reconciled;
+  different facts for different periods, plans or scopes are not automatically a conflict. `conflict_resolved` is true
+  only if such an incompatibility was identified and reconciled by relevant scope, documented precedence or effective
+  dates; it is false when none was identified and always false when the status is `conflicting`. Applied in
+  `validate_assessment` and to the Adaptive answer's `conflict_resolved`; statuses are never rewritten and there is no
+  extra model call. The wire schema (field descriptions) was NOT changed.
+
+Approved prompt additions (appended; the original text is unchanged and is checked by its original hash):
+- Assessment prompt: new section `EVIDENCE SUFFICIENCY AND LOGICAL COMPLETENESS` with six instructions (sufficiency means
+  resolving the user's actual question including conditions and exceptions; one documented counterexample disproves an
+  "absolute" claim; do not require unrequested information; preserve role, plan, contractual and temporal
+  qualifications; separate resolved from genuinely unresolved contradictions; retry only for material gaps a different
+  targeted search could fill). New SHA-256 `478fe2c8...4d4f` (original `a3c854ec...c48c`).
+- Adaptive generation addendum: items 15 (preserve material qualifications in the user-facing answer) and 16 (reassess
+  the advisory classification; do not inherit `partial`/`insufficient` if the evidence fully resolves the question).
+  New SHA-256 `1e54526d...1276` (original `d4145810...6387`). The Baseline `SYSTEM_PROMPT` hash is unchanged.
+
+#### Phase 4 post-refinement live results (run manually by the project owner; observations, NOT formal evaluation)
+| Question | Outcome | Retries | LLM tokens | Latency |
+|---|---|---|---|---|
+| Annual refund policy | assessment `sufficient`, final status `answered`; legal and contractual exceptions preserved | 0 | 5102 | 9043.3 ms |
+| Current Growth API rate limit | correct answer, 180/min; authoritative policy first in the context; the unrelated legacy terminology expansion was excluded; context reduced from 8 to 7 chunks | 0 | 5141 | 7680.7 ms |
+| Ambiguous data retention | final status `ambiguous`, with an appropriate clarification about data category and subscription plan | 1 (unnecessary) | 9692 | 11134.9 ms |
+
+- Managed reranking succeeded in all of these observed requests.
+- Compared with the first smoke tests: the refund-policy question moved from `partial` to `answered`, and the
+  unrelated `28-legacy-api-quickstart` terminology chunk no longer entered the rate-limit context. Each is one question,
+  so these are observations; they do not show a general improvement.
+- Not reported after the refinement (so still unobserved): the Billing Admin "role alone" qualification and the
+  Enterprise pricing question (support-SLA / data-residency expansion).
+
+What is verified and what is not:
+- Verified offline (deterministic tests): the question-specific expansion gate, protection rules, delimiter escaping,
+  conflict-field consistency, and the exact prompt text and hashes.
+- Verified live on the three questions above only: managed reranking, the refund-policy status, and exclusion of the
+  legacy terminology chunk.
+- NOT established: any overall quality improvement of Adaptive over Baseline. That needs the formal comparative
+  evaluation on the golden dataset. Adaptive's expected benefits remain hypotheses until then.
+- Proposed, not applied (would be substantive prompt/schema changes needing approval): rewording the
+  `conflicting_chunk_ids` / `conflict_resolved` field descriptions in the strict output schema so the model sees the same
+  semantics as the code now enforces.
+
 ## Repository structure
 
 ```
@@ -91,34 +250,46 @@ src/atlasflow/
   vectorstore.py  embedding.py  cli.py
   ingestion/  manifest.py  chunking.py  tokens.py  pipeline.py
   indexing/   records.py  pipeline.py
-  retrieval/  dense.py
-  rag/        guardrails.py  prompts.py  generation.py  citations.py  pipeline.py
+  retrieval/  dense.py  bm25.py  fusion.py  rerank.py  evidence.py
+  rag/        guardrails.py  prompts.py  generation.py  citations.py  pipeline.py  assessment.py  adaptive.py
 tests/
   conftest.py  helpers.py  fakes.py
   Phase 1-2: test_config  test_tokens  test_chunking  test_manifest  test_ingestion_pipeline
   Phase 3:   test_errors  test_clients  test_chunk_store  test_indexing_records  test_vectorstore
              test_indexing_pipeline  test_dense_retrieval  test_guardrails  test_prompts  test_citations
              test_generation  test_baseline_pipeline  test_cli  test_pinecone_sdk_compat  test_openai_wire_compat
+  Phase 4:   test_bm25  test_fusion  test_rerank  test_evidence_selection  test_assessment  test_adaptive_pipeline
+             (shared data: adaptive_corpus.py)
+  Refinement: test_expansion_relevance  test_prompt_delimiters
 artifacts/                     generated, git-ignored (chunks.jsonl, ingestion_report.json, indexing_report.json)
 atlasflow_knowledge_base/      original KB, read-only, git-ignored
 Notes/                         private; never read or modify
 ```
 
 ## Test results (actual)
-`python -m pytest`: **364 passed, 0 skipped, 0 failed** (about 5 s, fully offline). The original 87 Phase 1-2 tests
-still pass unchanged (test_config now has 48 tests: 35 original + 13 added).
-By file: baseline_pipeline 38, chunk_store 12, chunking 16, citations 17, cli 10, clients 10, config 48,
-dense_retrieval 18, errors 29, generation 26, guardrails 16, indexing_pipeline 29, indexing_records 11,
-ingestion_pipeline 9, manifest 14, openai_wire_compat 10, pinecone_sdk_compat 4, prompts 10, tokens 13,
-vectorstore 24.
-Test isolation: an autouse fixture ignores the real `.env` and process settings and blocks non-loopback sockets and
-DNS, so a test that tried to reach an external service would fail loudly.
+`python -m pytest`: **648 passed, 0 skipped, 0 failed** (about 8 s, fully offline; re-run when finalizing Phase 4). The Phase 1-3 suite had 364 tests;
+361 are unchanged. Three tests were changed in Phase 4 because their contract changed on purpose: the Baseline test
+asserting that Adaptive raises `NotImplementedError` (replaced by an unknown-mode test and a "Baseline carries no
+diagnostics" test), the CLI test allowing only `--mode baseline` (replaced by a mode-choice test), and `test_defaults`
+(`RAG_MODE` default is now `baseline`). Phase 4 ended at 543 tests (543 - 364 = +179); the refinement added 105
+(648 - 543). Existing Phase 4 tests changed by the refinement: the two prompt-text tests (now check the original hash on the
+unchanged original text plus the new hash for the appended text), the generation-prompt ending assertion, the parent-context
+test (split in two, because a parent must now be question-specific) and the `expand` helper's new `index`/`query`
+arguments. The Baseline prompt hash test is untouched.
+By file: adaptive_pipeline 42, assessment 52, baseline_pipeline 39, bm25 12, chunk_store 12, chunking 16, citations 17,
+cli 15, clients 10, config 56, dense_retrieval 18, errors 29, evidence_selection 36, expansion_relevance 11, fusion 8,
+generation 26, guardrails 16, indexing_pipeline 29, indexing_records 11, ingestion_pipeline 9, manifest 14,
+openai_wire_compat 12, pinecone_sdk_compat 4, prompt_delimiters 80, prompts 10, rerank 27, tokens 13, vectorstore 24.
+Test isolation: an autouse fixture ignores the real `.env` and process settings, blocks non-loopback sockets and DNS, and
+clears the chunk, BM25 and manifest caches, so a test that tried to reach an external service would fail loudly.
 Offline compatibility evidence against the installed SDKs (openai 3.68.0, langchain-openai 1.8.9, langchain-core 1.9.4,
 pinecone 7.3.0): the real `ChatOpenAI`/`OpenAIEmbeddings` objects are exercised against an in-memory HTTP transport
-(request bodies, strict `json_schema` response format, parsing, errors), and the real Pinecone `Index`/model classes
-against a stubbed API layer. This found that the SDK RAISES (rather than returns) `LengthFinishReasonError`,
+(request bodies, strict `json_schema` response format incl. the Adaptive assessment, parsing, errors), and the real
+Pinecone `Index`/model classes against a stubbed API layer, now including `Pinecone.inference.rerank` with real
+`RankedDocument`/`RerankResult` models. This found that the SDK RAISES (rather than returns) `LengthFinishReasonError`,
 `ContentFilterFinishReasonError` and pydantic `ValidationError` for truncated/filtered/unparsable output; generation
-handles all three.
+handles all three. Passing `max_tokens` to `with_structured_output(...)` overrides the client's default output budget for
+that call (a `bind(max_tokens=...)` override did not take effect), which is how the assessment gets its own cap.
 
 ## Ingestion statistics (tiktoken `cl100k_base`, exact)
 | Measure | Value |
@@ -161,6 +332,15 @@ Nine documents state a date explicitly: six `last_updated`, two `release_window`
   differently.
 - Phase 3: a cited ID outside the evidence supplied to the model fails validation even if the chunk was retrieved
   (only the top `FINAL_CONTEXT_K` are supplied).
+- Phase 4: Adaptive is a separate, lazily imported code path selected per request; Baseline is the benchmark and is not
+  modified. Relevance (retrieval + reranking) and authority stay separate: authority/time influence only which few
+  extra chunks are added, what is protected from truncation and the presentation order, never scores.
+- Phase 4: only manifest-recorded precedence relations are used; nothing is hardcoded for particular questions or
+  documents; no score multipliers. Authority applicability and temporal intent are simple, testable heuristics.
+- Phase 4: the assessment is advisory and never a source of facts or citations; Python (not the model) enforces the retry
+  limit, eligible statuses and duplicate-query prevention; the final answer always uses the original question.
+- Phase 4: reranking failures degrade to RRF order, assessment failures degrade to generation without assessment, a failed
+  retry keeps the first evidence; none is reported as insufficient evidence, and each is visible in diagnostics.
 
 ## Known limitations
 - Chunks from a recursively split section inherit the parent section's `line_start`/`line_end`. No section
@@ -184,10 +364,35 @@ Nine documents state a date explicitly: six `last_updated`, two `release_window`
 - Pinecone `list`/stats are eventually consistent: a re-run right after indexing may re-embed and re-upsert some
   chunks (harmless, idempotent) and stale detection may lag; `--dry-run` later confirms.
 - Pinecone `list_paginated` is serverless-only (the project's index is serverless).
-- Baseline context selection is plain top-K by similarity (no condition/exception/conflict awareness).
+- Baseline context selection is plain top-K by similarity (no condition/exception/conflict awareness). By design;
+  Adaptive addresses this and is compared against it.
 - Citation validation is structural, not semantic. Faithfulness/citation support are evaluation-phase metrics.
 - Input guardrails are basic; no overall request deadline (only per-call timeouts and bounded retries).
 - No conversation history, Streamlit UI, LangSmith tracing, feedback or evaluation dataset yet.
+- Phase 4 (see also the README): `RERANK_TIMEOUT_S` is enforced with a daemon worker thread (the SDK method has no
+  timeout argument); authority applicability and temporal intent are heuristics; one expansion chunk per governing
+  document; the retry guard cannot recognize an out-of-scope question (the assessment prompt does); evidence token budget
+  counts chunk content only; Adaptive costs more latency and tokens than Baseline (observed: about 3.6x LLM tokens and
+  1.3x latency on one question) and its benefit is a hypothesis until the golden-dataset evaluation; embedding token
+  usage is untracked (reported as such, not as zero); no overall request deadline.
+- Phase 4 refinement: the expansion relevance gate is lexical. It has no stemming ("retained" does not match
+  "retention"), no synonyms ("cost" does not match "pricing") and a question made only of cross-cutting words (plan
+  names, roles) expands nothing, so a genuinely relevant exception that is phrased differently from the question can be
+  missed; a single moderately common word in a chunk's own text can still admit a weakly related chunk. The cutoffs
+  (15% of chunks, one third of documents, half of the best BM25 score) are fixed design constants, not tuned.
+  Exception and parent expansions are no longer auto-protected, so under the size cap or token budget they compete with
+  other evidence (seeds rank above them). The conflict semantics are enforced in Python after the model answers; the
+  strict output schema's field descriptions still use the older wording.
+- Observed live after the refinement (not formal evaluation): evidence assessment can confuse missing user-specific
+  information (for example which data category or subscription plan is meant) with missing document evidence, which
+  caused an unnecessary retrieval retry on the ambiguous data-retention question (the final status was still `ambiguous`).
+  A retry costs an extra embedding call, rerank call and reassessment (that question: 9692 tokens, 11134.9 ms).
+- Some weakly relevant evidence can still enter the context (the gate is lexical; see above).
+- Adaptive consumes more LLM tokens and generally has additional latency than Baseline (first smoke test, same question:
+  1459 vs 5223 tokens, 5601 vs 7030.2 ms; post-refinement answered questions used 5102 and 5141 tokens).
+- Overall quality improvement has not been established. The only evidence so far is a handful of manual questions; formal
+  comparative evaluation (golden dataset, both configurations) is still to be done.
+- The Billing Admin "role alone" qualification has not been re-checked live since the prompt additions.
 
 ### Baseline limitations observed in live smoke tests (not formal evaluation results)
 Baseline retrieval and generation are intentionally unchanged; these are inputs for Phase 4 and evaluation.
@@ -201,15 +406,16 @@ Baseline retrieval and generation are intentionally unchanged; these are inputs 
   evidence assessment is the planned place to handle it.
 
 ## Pending work
-- Phase 4: BM25 over the same chunks, RRF, Pinecone managed reranking behind a replaceable function, source authority
-  and version awareness, related-source expansion.
-- Adaptive RAG: evidence assessment, conditional query rewriting, at most one retrieval retry; adaptive entry in
-  `answer_question`.
-- Guardrails phase: fuller prompt-injection testing, execution deadlines.
-- Streamlit UI with session-state history and feedback; LangSmith tracing and run IDs.
-- Golden evaluation dataset, evaluators, baseline-vs-adaptive comparison, evaluation and architecture notes.
-- Phase 4 should use the smoke-test observations above (authority ranking, status labels, out-of-scope cost) as
-  starting hypotheses and confirm them on the golden dataset before tuning anything.
+- Optional, owner-side: re-run the Billing Admin and Enterprise pricing smoke questions live (commands in the README) and
+  record the results here; they were not reported after the refinement. Treat any change as an observation, not a result.
+- Address the unnecessary retry on questions that need user clarification only if the evaluation shows it matters
+  (a prompt or Python guard change needs owner approval): the assessment confuses missing user-specific information with
+  missing document evidence.
+- Guardrails phase: fuller prompt-injection testing, execution deadlines (including an overall request deadline).
+- Streamlit UI with session-state history and feedback; LangSmith tracing and run IDs (diagnostics are shaped for it).
+- Golden evaluation dataset, evaluators, baseline-vs-adaptive comparison, evaluation and architecture notes. Use the
+  smoke-test observations (authority ranking, status labels, out-of-scope cost) as hypotheses, and tune retrieval,
+  authority and retry parameters only from measured results. Decide then whether Adaptive becomes the default.
 
 ## External services
 - Per the project owner: OpenAI and Pinecone are configured and verified live. `CHAT_MODEL=gpt-5.4-mini`,
@@ -217,5 +423,7 @@ Baseline retrieval and generation are intentionally unchanged; these are inputs 
   `atlasflow-v1`, holding 233 vectors (the full corpus). The earlier document-schema index `atlasflow-knowledge` was
   incompatible with the Vectors API and is no longer used. The assistant never read or modified the real `.env` and made
   no external call while implementing or testing; the live runs were performed by the owner.
-- Pinecone reranking quota not used yet. LangSmith tracing disabled; no key or project configured.
+- Pinecone managed reranking (`bge-reranker-v2-m3`) was used live by the owner: eight reranking operations succeeded
+  without fallback. Quota consumption has not been checked. The assistant itself made no external call, including during
+  the refinement. LangSmith tracing disabled; no key or project configured.
 - The tiktoken `cl100k_base` vocabulary is cached locally, initialized by the project owner.

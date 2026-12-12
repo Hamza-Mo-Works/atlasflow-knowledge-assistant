@@ -267,11 +267,14 @@ def test_abstaining_answer_without_claims_is_accepted(env: Env) -> None:
     assert result.error is None and result.status == "insufficient" and result.sources == []
 
 
-def test_adaptive_mode_is_not_available_yet(env: Env) -> None:
-    with pytest.raises(NotImplementedError):
-        answer_question("q", mode="adaptive", settings=env.settings)
+def test_unknown_mode_is_rejected(env: Env) -> None:
     with pytest.raises(ValueError):
         answer_question("q", mode="turbo", settings=env.settings)  # type: ignore[arg-type]
+
+
+def test_baseline_result_carries_no_adaptive_diagnostics(env: Env) -> None:
+    result, _ = env.ask("audit logs")
+    assert result.mode == "baseline" and result.diagnostics is None
 
 
 def test_result_is_serializable_and_exposes_no_secrets_or_configuration(env: Env) -> None:

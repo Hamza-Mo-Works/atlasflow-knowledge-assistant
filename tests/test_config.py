@@ -24,7 +24,7 @@ def make_settings() -> Settings:
 
 def test_defaults() -> None:
     s = make_settings()
-    assert s.rag_mode == "adaptive"
+    assert s.rag_mode == "baseline"  # Baseline stays the default until evaluation supports a change
     assert (s.dense_top_k, s.bm25_top_k, s.rerank_candidates) == (15, 15, 20)
     assert s.max_retrieval_retries == 1
     assert (s.chunk_max_tokens, s.chunk_overlap_tokens) == (500, 50)
@@ -231,3 +231,33 @@ def test_env_example_documents_every_setting_and_only_real_settings() -> None:
     lines = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     documented = {line.split("=", 1)[0] for line in lines if "=" in line and not line.startswith("#")}
     assert documented == {name.upper() for name in Settings.model_fields}
+
+
+def test_adaptive_defaults() -> None:
+    s = make_settings()
+    assert (s.final_context_k, s.rrf_k, s.max_retrieval_retries) == (6, 60, 1)
+    assert s.adaptive_max_expansion_chunks == 4
+    assert s.adaptive_max_context_chunks == 10
+    assert s.adaptive_evidence_token_budget == 3000
+    assert s.assessment_max_output_tokens == 2000
+    assert s.rerank_timeout_s == 10.0
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ADAPTIVE_MAX_EXPANSION_CHUNKS", "-1"),
+        ("ADAPTIVE_MAX_EXPANSION_CHUNKS", "11"),
+        ("ADAPTIVE_MAX_CONTEXT_CHUNKS", "0"),
+        ("ADAPTIVE_EVIDENCE_TOKEN_BUDGET", "0"),
+        ("ASSESSMENT_MAX_OUTPUT_TOKENS", "0"),
+        ("RERANK_TIMEOUT_S", "0"),
+        ("ADAPTIVE_MAX_CONTEXT_CHUNKS", "5"),  # smaller than FINAL_CONTEXT_K (6)
+    ],
+)
+def test_invalid_adaptive_settings_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        make_settings()

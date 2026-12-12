@@ -210,14 +210,16 @@ def structured_response(
     *,
     parsing_error: Exception | None = None,
     finish_reason: str = "stop",
-    usage: tuple[int, int] = (120, 40),
+    usage: tuple[int, int] | None = (120, 40),
     refusal: str | None = None,
 ) -> dict[str, Any]:
-    """What ``with_structured_output(..., include_raw=True).invoke`` returns."""
+    """What ``with_structured_output(..., include_raw=True).invoke`` returns (``usage=None``: unreported)."""
     raw = AIMessage(
         content="",
         response_metadata={"finish_reason": finish_reason},
-        usage_metadata={"input_tokens": usage[0], "output_tokens": usage[1], "total_tokens": sum(usage)},
+        usage_metadata=(
+            {"input_tokens": usage[0], "output_tokens": usage[1], "total_tokens": sum(usage)} if usage else None
+        ),
         additional_kwargs={"refusal": refusal} if refusal else {},
     )
     return {"raw": raw, "parsed": answer, "parsing_error": parsing_error}
@@ -240,3 +242,64 @@ class FakeChatModel:
         if isinstance(self.response, Exception):
             raise self.response
         return self.response
+
+
+class _ScriptedStructured:
+    def __init__(self, model: "ScriptedChatModel", schema: Any, options: dict[str, Any]) -> None:
+        self.model, self.schema, self.options = model, schema, options
+
+    def invoke(self, messages: list[Any]) -> Any:
+        name = self.schema.__name__
+        self.model.calls.append((name, messages, self.options))
+        queue = self.model.queues.get(name, [])
+        if not queue:
+            raise AssertionError(f"unscripted {name} model call (the pipeline made an extra LLM call)")
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class ScriptedChatModel:
+    """Chat model with a queue of replies per structured schema; extra calls fail the test."""
+
+    def __init__(self, *, assessments: list[Any] | None = None, answers: list[Any] | None = None) -> None:
+        self.queues: dict[str, list[Any]] = {
+            "EvidenceAssessment": list(assessments or []),
+            "LLMAnswer": list(answers or []),
+        }
+        self.calls: list[tuple[str, list[Any], dict[str, Any]]] = []
+
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> _ScriptedStructured:
+        return _ScriptedStructured(self, schema, kwargs)
+
+    def calls_for(self, schema_name: str) -> list[tuple[str, list[Any], dict[str, Any]]]:
+        return [call for call in self.calls if call[0] == schema_name]
+
+
+def rerank_result(pairs: list[tuple[Any, Any]], *, units: int | None = 1) -> Any:
+    """Shape of ``Pinecone.inference.rerank``'s result: ``.data`` items with index and score."""
+    return SimpleNamespace(
+        data=[SimpleNamespace(index=i, score=s) for i, s in pairs],
+        usage=SimpleNamespace(rerank_units=units),
+    )
+
+
+class FakePineconeInference:
+    """Stands in for ``Pinecone`` (only ``.inference.rerank``); records every call."""
+
+    def __init__(self, reply: Any = None, *, error: Exception | None = None, delay_s: float = 0.0) -> None:
+        self.reply, self.error, self.delay_s = reply, error, delay_s
+        self.calls: list[dict[str, Any]] = []
+        self.inference = SimpleNamespace(rerank=self._rerank)
+
+    def _rerank(self, **kwargs: Any) -> Any:
+        import time
+
+        self.calls.append(kwargs)
+        if self.delay_s:
+            time.sleep(self.delay_s)
+        if self.error is not None:
+            raise self.error
+        reply = self.reply(kwargs) if callable(self.reply) else self.reply
+        return reply

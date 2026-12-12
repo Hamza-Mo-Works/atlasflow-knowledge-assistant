@@ -1,4 +1,7 @@
-"""Baseline RAG orchestration: validate -> dense retrieval -> context -> generate -> verify.
+"""RAG entry point. Baseline: validate -> dense retrieval -> context -> generate -> verify.
+
+``answer_question(question, mode="adaptive")`` dispatches to ``rag.adaptive`` (BM25 + RRF +
+reranking + evidence assessment); Baseline mode never touches any of that code.
 
 ``answer_question`` never raises for expected runtime failures. Instead it returns an
 ``AnswerResult`` whose ``error`` is set (and ``status`` is None), so a failure can never
@@ -42,7 +45,7 @@ def select_context(hits: Sequence[RetrievedChunk], limit: int) -> list[Retrieved
     return list(hits[:limit])
 
 
-def _failure(
+def failure_result(
     question: str, mode: RagMode, kind: str, message: str, details: list[str] | None = None, **extra: Any
 ) -> AnswerResult:
     error = PipelineError(kind=kind, message=message, details=(details or [])[:_MAX_DETAILS])
@@ -58,18 +61,34 @@ def answer_question(
     index: Any | None = None,
     chat_model: Any | None = None,
     chunks: LoadedChunks | None = None,
+    reranker: Any | None = None,
+    catalog: Any | None = None,
 ) -> AnswerResult:
-    """Answer ``question`` from the knowledge base using the Baseline RAG configuration.
+    """Answer ``question`` from the knowledge base using the selected RAG configuration.
 
+    ``mode="baseline"`` (the default) is dense retrieval + grounded generation; ``mode="adaptive"``
+    adds BM25, RRF, reranking, source authority and evidence assessment (see ``rag.adaptive``).
     The keyword arguments let tests (and the evaluation harness) inject clients and
     preloaded chunks; by default everything is built lazily from the configured settings.
+    ``reranker`` and ``catalog`` apply to Adaptive mode only.
     """
-    if mode == "adaptive":
-        raise NotImplementedError("Adaptive RAG is not implemented yet; use mode='baseline'.")
-    if mode != "baseline":
+    if mode not in ("baseline", "adaptive"):
         raise ValueError(f"Unknown mode: {mode!r}")
-
     settings = settings if settings is not None else get_settings()
+    if mode == "adaptive":
+        from atlasflow.rag.adaptive import answer_adaptive  # lazy: Baseline never imports it
+
+        return answer_adaptive(
+            question,
+            settings,
+            embeddings=embeddings,
+            index=index,
+            chat_model=chat_model,
+            chunks=chunks,
+            reranker=reranker,
+            catalog=catalog,
+        )
+
     started = time.perf_counter()
     timings: dict[str, float] = {}
 
@@ -79,7 +98,7 @@ def answer_question(
     try:
         text = validate_question(question, settings.max_query_chars)
     except InputValidationError as exc:
-        return _failure(str(question)[:200], mode, "invalid_input", str(exc))
+        return failure_result(str(question)[:200], mode, "invalid_input", str(exc))
 
     # --- Dense retrieval ---
     stage = time.perf_counter()
@@ -92,17 +111,17 @@ def answer_question(
         )
     except ConfigError as exc:
         logger.error("Configuration error during retrieval: %s", exc)
-        return _failure(text, mode, "configuration", "The assistant is not configured correctly.")
+        return failure_result(text, mode, "configuration", "The assistant is not configured correctly.")
     except KnowledgeBaseDataError as exc:
         logger.error("Knowledge base data error: %s", exc)
-        return _failure(text, mode, "knowledge_base_unavailable", "The knowledge base data is unavailable.")
+        return failure_result(text, mode, "knowledge_base_unavailable", "The knowledge base data is unavailable.")
     except IndexMismatchError as exc:
         logger.error("Index mismatch: %s", exc)
-        return _failure(
+        return failure_result(
             text, mode, "index_out_of_date", "The search index is out of date and needs to be rebuilt."
         )
     except (ExternalServiceError, EmbeddingError) as exc:
-        return _failure(text, mode, "retrieval_failed", f"Evidence retrieval failed. {exc}")
+        return failure_result(text, mode, "retrieval_failed", f"Evidence retrieval failed. {exc}")
     timings["retrieval"] = elapsed_ms(stage)
 
     warnings: list[str] = []
@@ -144,9 +163,9 @@ def answer_question(
         generation = generate_answer(text, context, settings, chat_model=chat_model)
     except ConfigError as exc:
         logger.error("Configuration error during generation: %s", exc)
-        return _failure(text, mode, "configuration", "The assistant is not configured correctly.", **base)
+        return failure_result(text, mode, "configuration", "The assistant is not configured correctly.", **base)
     except (ExternalServiceError, GenerationError) as exc:
-        return _failure(text, mode, "generation_failed", f"Answer generation failed. {exc}", **base)
+        return failure_result(text, mode, "generation_failed", f"Answer generation failed. {exc}", **base)
     timings["generation"] = elapsed_ms(stage)
 
     # --- Citation validation ---
@@ -155,7 +174,7 @@ def answer_question(
     timings["citation_validation"] = elapsed_ms(stage)
     if not validation.ok:
         logger.warning("Citation validation failed: %s", "; ".join(validation.problems[:_MAX_DETAILS]))
-        return _failure(
+        return failure_result(
             text,
             mode,
             "citation_validation_failed",
