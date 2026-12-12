@@ -1,7 +1,12 @@
 """Shared test data builders."""
 
+import hashlib
+import json
+from pathlib import Path
+
 from atlasflow.schemas import (
     AuthorityInfo,
+    Chunk,
     DocumentDate,
     DocumentMeta,
     Manifest,
@@ -81,3 +86,77 @@ def assert_chunk_matches_source(chunk, source_text: str) -> None:
         assert chunk.text == section_body
     else:
         assert chunk.text in section_body
+
+
+# --- Phase 3 builders: chunk records, artifacts and settings with fake credentials ---
+
+FAKE_OPENAI_KEY = "sk-test-FAKE-openai-secret-0001"
+FAKE_PINECONE_KEY = "pcsk-test-FAKE-pinecone-secret-0002"
+
+
+def make_chunk(
+    doc_number: int = 1,
+    ordinal: int = 0,
+    *,
+    text: str | None = None,
+    title: str | None = None,
+    status: str = "current",
+    authority_level: str = "standard",
+    doc_date: str | None = None,
+) -> Chunk:
+    """A valid canonical chunk whose hash and ID fields are consistent."""
+    doc_id = f"doc-{doc_number:02d}"
+    doc_title = title or f"Document {doc_number}"
+    section = f"Section {ordinal}"
+    body = text if text is not None else f"Body text for {doc_id} section {ordinal} about topic{ordinal}."
+    embedding_text = f"{doc_title}\n{section}\n\n{body}"
+    line_start = 1 + ordinal * 6
+    return Chunk(
+        chunk_id=f"{doc_id}:c{ordinal:03d}",
+        doc_id=doc_id,
+        filename=f"{doc_id}.md",
+        doc_title=doc_title,
+        section_path=[doc_title, section],
+        chunk_index=ordinal,
+        part_index=0,
+        part_count=1,
+        line_start=line_start,
+        line_end=line_start + 3,
+        text=body,
+        embedding_text=embedding_text,
+        token_count=len(embedding_text.split()),
+        content_hash=hashlib.sha256(embedding_text.encode("utf-8")).hexdigest(),
+        category="test-category",
+        source_type="guide",
+        authority_level=authority_level,
+        authoritative_for=["billing"] if authority_level == "authoritative" else [],
+        status=status,
+        doc_date=doc_date,
+        doc_date_kind="last_updated" if doc_date else None,
+        topics=["testing"],
+        related_doc_ids=[],
+    )
+
+
+def make_chunks(count: int, *, per_doc: int = 10) -> list[Chunk]:
+    return [make_chunk(i // per_doc + 1, i % per_doc) for i in range(count)]
+
+
+def write_artifacts(artifacts_dir: Path, chunks: list[Chunk], *, with_report: bool = True) -> None:
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    (artifacts_dir / "chunks.jsonl").write_text(
+        "".join(c.model_dump_json() + "\n" for c in chunks), encoding="utf-8", newline="\n"
+    )
+    if with_report:
+        report = {"chunk_count": len(chunks), "corpus_sha256": "f" * 64}
+        (artifacts_dir / "ingestion_report.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+RAG_SETTINGS = {
+    "openai_api_key": FAKE_OPENAI_KEY,
+    "pinecone_api_key": FAKE_PINECONE_KEY,
+    "pinecone_index_name": "test-index",
+    "pinecone_namespace": "test-ns",
+    "chat_model": "test-chat-model",
+    "embedding_dimensions": 64,
+}

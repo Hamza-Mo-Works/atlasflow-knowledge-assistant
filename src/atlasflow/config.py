@@ -74,10 +74,19 @@ class Settings(BaseSettings):
     tokenizer: Literal["tiktoken", "approx"] = "tiktoken"
     tokenizer_encoding: str = "cl100k_base"
 
+    # --- Indexing and generation (Phase 3) ---
+    embedding_batch_size: int = Field(default=64, gt=0, le=2048)
+    upsert_batch_size: int = Field(default=100, gt=0, le=1000)
+    # Upper bound on generated tokens. Reasoning models count hidden reasoning tokens
+    # against this limit, so keep it generous; a truncated reply fails safely.
+    answer_max_output_tokens: int = Field(default=3000, gt=0)
+
     # --- Guardrails, memory, runtime ---
     max_query_chars: int = Field(default=1000, gt=0)
     history_turns: int = Field(default=4, gt=0)
     request_timeout_s: float = Field(default=30.0, gt=0)
+    # Bounded retries for transient failures (OpenAI SDK and Pinecone calls).
+    api_max_retries: int = Field(default=2, ge=0, le=5)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # --- LangSmith (off by default) ---
@@ -147,6 +156,13 @@ class Settings(BaseSettings):
             raise ConfigError("Missing required settings: " + ", ".join(missing))
         assert self.pinecone_api_key is not None and self.pinecone_index_name is not None
         return self.pinecone_api_key.get_secret_value(), self.pinecone_index_name
+
+    def require_pinecone_namespace(self) -> str:
+        """Return the configured namespace. The default (empty) namespace is never used."""
+        namespace = (self.pinecone_namespace or "").strip()
+        if not namespace:
+            raise ConfigError("Missing required setting: PINECONE_NAMESPACE")
+        return namespace
 
 
 @lru_cache(maxsize=1)

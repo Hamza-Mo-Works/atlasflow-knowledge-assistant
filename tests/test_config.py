@@ -181,3 +181,53 @@ def test_tokenizer_encoding_must_match_embedding_model(monkeypatch: pytest.Monke
     monkeypatch.setenv("TOKENIZER_ENCODING", "o200k_base")
     with pytest.raises(ValidationError, match="TOKENIZER_ENCODING must be 'cl100k_base'"):
         make_settings()
+
+
+def test_phase3_defaults() -> None:
+    s = make_settings()
+    assert (s.embedding_batch_size, s.upsert_batch_size) == (64, 100)
+    assert s.answer_max_output_tokens == 3000
+    assert s.api_max_retries == 2
+    assert s.dense_top_k == 15
+    assert s.final_context_k == 6
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("EMBEDDING_BATCH_SIZE", "0"),
+        ("EMBEDDING_BATCH_SIZE", "5000"),
+        ("UPSERT_BATCH_SIZE", "0"),
+        ("UPSERT_BATCH_SIZE", "5000"),
+        ("ANSWER_MAX_OUTPUT_TOKENS", "0"),
+        ("API_MAX_RETRIES", "-1"),
+        ("API_MAX_RETRIES", "50"),
+    ],
+)
+def test_phase3_invalid_values_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+@pytest.mark.parametrize("namespace", [None, "", "   "])
+def test_namespace_is_required_and_never_the_default(
+    monkeypatch: pytest.MonkeyPatch, namespace: str | None
+) -> None:
+    if namespace is not None:
+        monkeypatch.setenv("PINECONE_NAMESPACE", namespace)
+    with pytest.raises(ConfigError, match="PINECONE_NAMESPACE"):
+        make_settings().require_pinecone_namespace()
+
+
+def test_namespace_is_returned_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PINECONE_NAMESPACE", "  atlasflow-v1 ")
+    assert make_settings().require_pinecone_namespace() == "atlasflow-v1"
+
+
+def test_env_example_documents_every_setting_and_only_real_settings() -> None:
+    lines = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    documented = {line.split("=", 1)[0] for line in lines if "=" in line and not line.startswith("#")}
+    assert documented == {name.upper() for name in Settings.model_fields}

@@ -1,13 +1,54 @@
 """Shared offline test fixtures (no network, no real .env)."""
 
-from collections.abc import Callable
+import socket
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from helpers import ALPHA_MD, BETA_MD, make_manifest, make_meta
 
-from atlasflow.config import Settings
+from atlasflow import chunk_store, clients, errors
+from atlasflow.config import Settings, get_settings
 from atlasflow.schemas import AuthorityInfo, DocumentDate, Manifest, RelatedDocument
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+@pytest.fixture(autouse=True)
+def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Guarantee tests never read the owner's real .env, keys or process settings."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for field_name in Settings.model_fields:
+        monkeypatch.delenv(field_name.upper(), raising=False)
+    get_settings.cache_clear()
+    clients.reset_default_clients()
+    chunk_store._cache.clear()
+    monkeypatch.setattr(errors, "_sleep", lambda seconds: None)  # no real retry backoff
+    yield
+    get_settings.cache_clear()
+    clients.reset_default_clients()
+
+
+@pytest.fixture(autouse=True)
+def block_external_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail loudly if any test tries to reach a non-loopback address."""
+    real_connect = socket.socket.connect
+
+    def guarded_connect(self: socket.socket, address: object) -> object:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in _LOOPBACK:
+            raise RuntimeError(f"network access is blocked in tests (tried {host!r})")
+        return real_connect(self, address)
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded_getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        if host not in _LOOPBACK:
+            raise RuntimeError(f"DNS resolution is blocked in tests (tried {host!r})")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
 
 
 @pytest.fixture

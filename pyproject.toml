@@ -24,6 +24,7 @@ dependencies = [
     "langsmith>=0.1.100",
     "python-dotenv>=1.0",
     "tiktoken>=0.7",
+    "urllib3>=1.26.5",
 ]
 
 [project.optional-dependencies]

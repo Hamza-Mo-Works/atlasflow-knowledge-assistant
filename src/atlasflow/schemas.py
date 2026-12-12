@@ -1,7 +1,7 @@
 """Pydantic schemas shared across the application.
 
-Phase 2 defines the document metadata manifest and chunk schemas. Later
-phases add retrieval, evidence and answer schemas here.
+Phase 2 defines the document metadata manifest and chunk schemas. Phase 3 adds
+the retrieval, structured-LLM-output and answer schemas.
 
 Provenance rule: every classification that is not copied from the source
 text must be marked ``basis="inferred"``. ``basis="explicit"`` requires a
@@ -28,6 +28,8 @@ SourceType = Literal[
     "legacy_guide",
 ]
 DateKind = Literal["last_updated", "release_window", "last_reviewed"]
+EvidenceStatus = Literal["answered", "partial", "insufficient", "ambiguous", "conflicting"]
+RagMode = Literal["baseline", "adaptive"]
 RelationType = Literal["see_also", "defers_to", "authoritative_over", "supersedes", "superseded_by"]
 
 DOC_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -171,3 +173,116 @@ class Chunk(_Frozen):
     doc_date_kind: DateKind | None  # last_updated / release_window / last_reviewed
     topics: list[str]
     related_doc_ids: list[str]
+
+
+# --- Retrieval ---
+
+
+class RetrievedChunk(_Frozen):
+    """One retrieval hit, hydrated from the canonical local chunk record.
+
+    ``score`` is the raw similarity reported by the retriever. It is NOT a
+    calibrated probability or confidence and must not be compared across retrievers.
+    """
+
+    rank: int  # 1-based position in the retriever's ordering
+    score: float
+    chunk: Chunk
+
+    @property
+    def chunk_id(self) -> str:
+        return self.chunk.chunk_id
+
+
+# --- Structured LLM output (what the model is asked to return) ---
+
+
+class LLMClaim(_Frozen):
+    """One factual statement and the evidence chunks that support it."""
+
+    text: str = Field(description="One factual statement taken from the supplied evidence.")
+    chunk_ids: list[str] = Field(
+        description="IDs of the supplied evidence chunks that support this statement. "
+        "Use only IDs that appear in the evidence."
+    )
+
+
+class LLMAnswer(_Frozen):
+    """The structured response requested from the generation model."""
+
+    status: EvidenceStatus = Field(
+        description="answered: the evidence fully supports the answer. "
+        "partial: only part of the question is supported. "
+        "insufficient: the evidence does not support an answer. "
+        "ambiguous: the question needs clarification. "
+        "conflicting: sources disagree and the evidence does not resolve it."
+    )
+    answer: str = Field(description="Concise user-facing answer.")
+    claims: list[LLMClaim] = Field(
+        description="Every factual claim made in the answer, each with its supporting chunk IDs. "
+        "May be empty only when the answer makes no factual claim."
+    )
+    limitations: list[str] = Field(
+        description="Relevant evidence limitations: missing information, caveats, unresolved conflicts."
+    )
+    conflict_resolved: bool = Field(
+        description="True only if sources disagreed and the evidence establishes which statement "
+        "applies; otherwise false."
+    )
+
+
+# --- Application answer (LLM output enriched with canonical source metadata) ---
+
+
+class SourceCitation(_Frozen):
+    """A verified source, built from canonical chunk metadata (never from LLM text)."""
+
+    chunk_id: str
+    doc_id: str
+    doc_title: str
+    filename: str
+    section_path: list[str]
+    line_start: int
+    line_end: int
+    text: str
+
+
+class VerifiedClaim(_Frozen):
+    """A claim whose citations were all found in the evidence supplied to the model."""
+
+    text: str
+    chunk_ids: list[str]
+
+
+class TokenUsage(_Frozen):
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+
+
+class PipelineError(_Frozen):
+    """A safe, user-displayable failure. ``kind`` is a stable machine-readable label."""
+
+    kind: str
+    message: str
+    details: list[str] = Field(default_factory=list)
+
+
+class AnswerResult(_Frozen):
+    """Final application response. ``status`` is None when no valid answer was produced
+    (see ``error``); a deliberate abstention has status ``insufficient`` and no error."""
+
+    question: str
+    mode: RagMode
+    status: EvidenceStatus | None
+    answer: str
+    claims: list[VerifiedClaim] = Field(default_factory=list)
+    sources: list[SourceCitation] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    conflict_resolved: bool = False
+    retrieved: list[RetrievedChunk] = Field(default_factory=list)  # all retrieval hits
+    context_chunk_ids: list[str] = Field(default_factory=list)  # evidence given to the model
+    warnings: list[str] = Field(default_factory=list)
+    error: PipelineError | None = None
+    timings_ms: dict[str, float] = Field(default_factory=dict)
+    token_usage: TokenUsage | None = None
