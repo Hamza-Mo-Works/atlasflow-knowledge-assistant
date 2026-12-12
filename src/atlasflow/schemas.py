@@ -156,7 +156,7 @@ class Chunk(_Frozen):
     chunk_index: int  # ordinal within the document, 0-based
     part_index: int  # 0-based part when an oversized section was split
     part_count: int
-    line_start: int  # 1-based source line span of the section
+    line_start: int  # 1-based source line span of the SECTION; split parts inherit it
     line_end: int
     text: str  # original section text (what citations quote)
     embedding_text: str  # heading breadcrumb + text (what is embedded / BM25-indexed)

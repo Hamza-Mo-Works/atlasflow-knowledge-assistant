@@ -96,7 +96,7 @@ def test_default_tiktoken_without_cached_vocabulary_fails_loudly(
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(tiny_manifest.model_dump_json(), encoding="utf-8")
     settings = settings_factory(kb_dir=tiny_kb, manifest_path=manifest_path, tokenizer="tiktoken")
-    monkeypatch.setattr(tokens, "_tiktoken_vocab_cached", lambda _: False)
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(tmp_path / "empty-tiktoken-cache"))
     monkeypatch.setattr(pipeline, "get_settings", lambda: settings)
 
     with pytest.raises(TokenizerUnavailableError):
@@ -129,7 +129,7 @@ def test_real_knowledge_base_with_exact_tiktoken_counts(
     settings = settings_factory(tokenizer="tiktoken")
     if not settings.kb_dir.is_dir():
         pytest.skip("knowledge base not present locally")
-    if not tokens._tiktoken_vocab_cached(settings.tokenizer_encoding):
+    if not tokens.vocab_cache_ok(settings.tokenizer_encoding):
         pytest.skip("tiktoken vocabulary is not cached locally")
     result = run_ingestion(settings)
     assert result.report["tokenizer"] == "tiktoken:cl100k_base"

@@ -18,12 +18,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-# Known OpenAI embedding models: (max dimensions, True if dimensions are fixed).
-# Unknown models are rejected explicitly rather than guessed.
-EMBEDDING_MODEL_LIMITS: dict[str, tuple[int, bool]] = {
-    "text-embedding-3-small": (1536, False),
-    "text-embedding-3-large": (3072, False),
-    "text-embedding-ada-002": (1536, True),
+# Known OpenAI embedding models: (max dimensions, True if dimensions are fixed, tiktoken
+# encoding). Unknown models are rejected explicitly rather than guessed.
+EMBEDDING_MODEL_LIMITS: dict[str, tuple[int, bool, str]] = {
+    "text-embedding-3-small": (1536, False, "cl100k_base"),
+    "text-embedding-3-large": (3072, False, "cl100k_base"),
+    "text-embedding-ada-002": (1536, True, "cl100k_base"),
 }
 
 
@@ -105,12 +105,17 @@ class Settings(BaseSettings):
         if limits is None:
             known = ", ".join(sorted(EMBEDDING_MODEL_LIMITS))
             raise ValueError(f"Unsupported EMBEDDING_MODEL; known models: {known}")
-        max_dims, fixed = limits
+        max_dims, fixed, encoding = limits
         if fixed and self.embedding_dimensions != max_dims:
             raise ValueError(f"{self.embedding_model} requires EMBEDDING_DIMENSIONS={max_dims}")
         if self.embedding_dimensions > max_dims:
             raise ValueError(
                 f"EMBEDDING_DIMENSIONS exceeds the {max_dims} supported by {self.embedding_model}"
+            )
+        if self.tokenizer_encoding != encoding:
+            raise ValueError(
+                f"TOKENIZER_ENCODING must be {encoding!r} for {self.embedding_model} "
+                f"(got {self.tokenizer_encoding!r})"
             )
         return self
 

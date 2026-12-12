@@ -69,6 +69,7 @@ def test_empty_env_value_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
         ("EMBEDDING_DIMENSIONS", "4096"),
         ("EMBEDDING_MODEL", "not-a-model"),
         ("PINECONE_METRIC", "manhattan"),
+        ("TOKENIZER_ENCODING", "o200k_base"),  # must match the embedding model's encoding
         ("CHUNK_OVERLAP_TOKENS", "500"),
         ("FINAL_CONTEXT_K", "25"),
     ],
@@ -164,3 +165,19 @@ def test_constructing_settings_does_not_modify_environment() -> None:
     before = dict(os.environ)
     make_settings()
     assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize("model", ["text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002"])
+def test_supported_embedding_models_use_cl100k_base(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    monkeypatch.setenv("EMBEDDING_MODEL", model)
+    s = make_settings()
+    assert s.tokenizer_encoding == "cl100k_base"
+    assert s.tokenizer == "tiktoken"  # exact counts are the default; no implicit fallback
+
+
+def test_tokenizer_encoding_must_match_embedding_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TOKENIZER_ENCODING", "o200k_base")
+    with pytest.raises(ValidationError, match="TOKENIZER_ENCODING must be 'cl100k_base'"):
+        make_settings()

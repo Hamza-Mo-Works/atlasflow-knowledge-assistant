@@ -351,6 +351,10 @@ When an implementation prompt is provided:
 
 - Review the existing project state.
 
+- Read docs/DEVELOPMENT_STATUS.md before implementing a new phase. It records completed phases, technical decisions, known limitations and pending work.
+
+- Update docs/DEVELOPMENT_STATUS.md after completing each phase (and after any approved adjustment to a completed phase), using actual results only.
+
 - Follow the approved requirements and architecture.
 
 - Proceed directly with implementation.

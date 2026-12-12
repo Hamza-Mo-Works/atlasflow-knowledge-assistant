@@ -14,6 +14,14 @@ Strategy:
 
 Chunk IDs are ``<doc_id>:c<NNN>`` where NNN is the ordinal of the chunk in
 the document: deterministic for identical input and chunking settings.
+
+Known limitations:
+- Parts of a recursively split section all inherit the parent section's
+  ``line_start``/``line_end``; per-part line ranges are not computed. Each
+  part's text is still a verbatim slice of that section.
+- Ordinal IDs are not stable across edits: inserting or removing a section
+  shifts the IDs of every later chunk in that document. ``content_hash``
+  identifies changed content; stale vectors are handled by Phase 3 indexing.
 """
 
 import hashlib
