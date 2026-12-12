@@ -1,0 +1,459 @@
+{
+  "manifest_version": 1,
+  "description": "Curated metadata for the AtlasFlow knowledge base (28 documents). Authority is topic-specific: an authoritative document is the source of truth only for the topics in its authoritative_for list, not for everything it mentions. Status 'historical' flags a document whose statements may have been superseded; it does not make every fact in it invalid, and historical documents stay retrievable. Authority levels: authoritative = the document designates itself (or is designated) as the source of truth for a topic; standard = current detailed product documentation; summary = overview that defers to detailed documents; supporting = FAQ/troubleshooting/release notes that explain or illustrate other documents; historical = point-in-time or legacy material that later documents may supersede. Relevance and authority are separate: historical documents stay retrievable.",
+  "provenance_notes": {
+    "doc_id, filename, title": "Explicit. doc_id is the filename stem; title is the document H1 (validated against the file).",
+    "date": "Explicit only. Copied from a date line stated in the document and validated against it. null when the document states no date. Never inferred.",
+    "category, source_type, topics": "Inferred by the curator from document content.",
+    "authority, status, related_documents": "Per entry. basis='explicit' means the document itself states it and 'evidence' is a verbatim quote (validated against the file). basis='inferred' is a curator judgement; 'evidence' may still quote supporting text and 'note' gives the rationale."
+  },
+  "documents": [
+    {
+      "doc_id": "01-company-overview",
+      "filename": "01-company-overview.md",
+      "title": "AtlasFlow Overview",
+      "category": "product-overview",
+      "source_type": "overview",
+      "authority": {"level": "standard", "basis": "inferred", "note": "General product overview; makes no authority claim."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["company-overview", "product-concepts", "workspaces", "projects", "workflows", "automations", "use-cases", "product-scope"],
+      "related_documents": []
+    },
+    {
+      "doc_id": "02-plans-and-pricing",
+      "filename": "02-plans-and-pricing.md",
+      "title": "AtlasFlow Plans and Pricing",
+      "category": "plans-and-billing",
+      "source_type": "reference",
+      "authority": {
+        "level": "summary",
+        "basis": "explicit",
+        "evidence": "This document is intended as a plan comparison summary. For precise operational behavior, especially around data retention, support commitments, and hosting guarantees, use the more detailed policy documents rather than relying on this page alone."
+      },
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["plans", "pricing", "plan-comparison", "seats", "audit-history", "sso", "api-access", "scheduled-exports", "slack-approvals", "support-tiers"],
+      "related_documents": [
+        {"doc_id": "11-data-retention-policy", "relation": "defers_to", "basis": "inferred", "evidence": "For precise operational behavior, especially around data retention, support commitments, and hosting guarantees, use the more detailed policy documents rather than relying on this page alone.", "note": "The text names the topics (retention, support, hosting) but not the documents; the target document is the curator's resolution."},
+        {"doc_id": "13-support-policy-and-sla", "relation": "defers_to", "basis": "inferred", "evidence": "For precise operational behavior, especially around data retention, support commitments, and hosting guarantees, use the more detailed policy documents rather than relying on this page alone.", "note": "The text names the topics (retention, support, hosting) but not the documents; the target document is the curator's resolution."},
+        {"doc_id": "15-data-residency-and-hosting", "relation": "defers_to", "basis": "inferred", "evidence": "For precise operational behavior, especially around data retention, support commitments, and hosting guarantees, use the more detailed policy documents rather than relying on this page alone.", "note": "The text names the topics (retention, support, hosting) but not the documents; the target document is the curator's resolution."}
+      ]
+    },
+    {
+      "doc_id": "03-user-roles-and-permissions",
+      "filename": "03-user-roles-and-permissions.md",
+      "title": "User Roles and Permissions",
+      "category": "access-and-identity",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Detailed role reference; makes no explicit authority claim."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["roles", "permissions", "workspace-owner", "admin", "member", "billing-admin", "viewer", "api-keys", "sso", "billing"],
+      "related_documents": [
+        {"doc_id": "08-api-key-management", "relation": "see_also", "basis": "inferred", "note": "Key-creation permissions by role."},
+        {"doc_id": "07-sso-setup", "relation": "see_also", "basis": "inferred", "note": "Who may configure SSO."}
+      ]
+    },
+    {
+      "doc_id": "04-workflows-overview",
+      "filename": "04-workflows-overview.md",
+      "title": "Workflows Overview",
+      "category": "workflows-and-automation",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["workflows", "draft-vs-published", "manual-runs", "automated-runs", "pause", "archive", "editing-permissions", "troubleshooting"],
+      "related_documents": [
+        {"doc_id": "23-why-did-my-automation-fail", "relation": "see_also", "basis": "inferred", "note": "Troubleshooting for pause and draft/published confusion."}
+      ]
+    },
+    {
+      "doc_id": "05-reporting-and-dashboards",
+      "filename": "05-reporting-and-dashboards.md",
+      "title": "Reporting and Dashboards",
+      "category": "reporting",
+      "source_type": "guide",
+      "authority": {"level": "summary", "basis": "explicit", "evidence": "This page provides an overview."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["dashboards", "reporting", "exports", "scheduled-exports", "manual-exports", "plan-limits"],
+      "related_documents": [
+        {"doc_id": "22-exporting-reports", "relation": "defers_to", "basis": "explicit", "evidence": "use the exporting help documentation in addition to this page"}
+      ]
+    },
+    {
+      "doc_id": "06-workspace-settings",
+      "filename": "06-workspace-settings.md",
+      "title": "Workspace Settings",
+      "category": "administration",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Authoritative for settings areas, but explicitly defers to the data retention policy for retention."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["workspace-settings", "time-zone", "branding", "notifications", "archival", "retention-defaults"],
+      "related_documents": [
+        {"doc_id": "11-data-retention-policy", "relation": "defers_to", "basis": "explicit", "evidence": "the authoritative source for retention periods and purge behavior is the data retention policy"}
+      ]
+    },
+    {
+      "doc_id": "07-sso-setup",
+      "filename": "07-sso-setup.md",
+      "title": "SSO Setup",
+      "category": "access-and-identity",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["sso", "saml", "domain-verification", "fallback-access", "enforcement", "plan-availability"],
+      "related_documents": [
+        {"doc_id": "24-cannot-log-in", "relation": "see_also", "basis": "inferred", "note": "Login problems caused by SSO enforcement."},
+        {"doc_id": "03-user-roles-and-permissions", "relation": "see_also", "basis": "inferred", "note": "Roles allowed to configure SSO."}
+      ]
+    },
+    {
+      "doc_id": "08-api-key-management",
+      "filename": "08-api-key-management.md",
+      "title": "API Key Management",
+      "category": "api-and-developer",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["api-keys", "personal-keys", "workspace-keys", "expiration", "rotation", "revocation", "secret-visibility"],
+      "related_documents": [
+        {"doc_id": "17-api-authentication", "relation": "see_also", "basis": "inferred", "note": "How keys are used as bearer tokens."},
+        {"doc_id": "03-user-roles-and-permissions", "relation": "see_also", "basis": "inferred", "note": "Role-based key creation."}
+      ]
+    },
+    {
+      "doc_id": "09-slack-integration",
+      "filename": "09-slack-integration.md",
+      "title": "Slack Integration",
+      "category": "integrations",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["slack", "approvals", "notifications", "plan-availability", "troubleshooting"],
+      "related_documents": [
+        {"doc_id": "26-release-notes-2026-01", "relation": "see_also", "basis": "inferred", "note": "Records when Slack approval actions reached Growth."},
+        {"doc_id": "27-release-notes-2025-10", "relation": "see_also", "basis": "inferred", "note": "Historical Enterprise-only availability."}
+      ]
+    },
+    {
+      "doc_id": "10-email-notifications",
+      "filename": "10-email-notifications.md",
+      "title": "Email Notifications",
+      "category": "notifications",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["email-notifications", "digests", "workspace-defaults", "user-preferences", "billing-contacts", "delayed-delivery"],
+      "related_documents": [
+        {"doc_id": "21-invite-and-manage-users", "relation": "see_also", "basis": "inferred", "note": "Access removal and lingering email."},
+        {"doc_id": "25-billing-faq", "relation": "see_also", "basis": "inferred", "note": "Billing contacts keep receiving invoices."}
+      ]
+    },
+    {
+      "doc_id": "11-data-retention-policy",
+      "filename": "11-data-retention-policy.md",
+      "title": "Data Retention Policy",
+      "category": "policy-and-compliance",
+      "source_type": "policy",
+      "authority": {
+        "level": "authoritative",
+        "basis": "explicit",
+        "evidence": "This section is the authoritative source for audit history retention. Summary pages may simplify this information.",
+        "authoritative_for": ["audit event history retention", "data retention periods and purge behavior"],
+        "note": "Authority over retention periods and purge behavior is stated explicitly in 06-workspace-settings."
+      },
+      "status": {"value": "current", "basis": "inferred"},
+      "date": {"value": "2026-02-03", "kind": "last_updated", "evidence": "Last updated: 2026-02-03"},
+      "topics": ["data-retention", "audit-history", "workflow-run-data", "deleted-workspaces", "archived-workspaces", "contractual-overrides", "exports"],
+      "related_documents": [
+        {"doc_id": "02-plans-and-pricing", "relation": "authoritative_over", "basis": "inferred", "evidence": "Summary pages may simplify this information.", "note": "02 summarizes audit history and Enterprise retention less precisely."},
+        {"doc_id": "06-workspace-settings", "relation": "authoritative_over", "basis": "inferred", "note": "06 displays retention defaults but defers to this policy."}
+      ]
+    },
+    {
+      "doc_id": "12-security-and-password-policy",
+      "filename": "12-security-and-password-policy.md",
+      "title": "Security and Password Policy",
+      "category": "policy-and-compliance",
+      "source_type": "policy",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": {"value": "2026-01-20", "kind": "last_updated", "evidence": "Last updated: 2026-01-20"},
+      "topics": ["password-policy", "mfa", "sessions", "api-key-handling", "least-privilege"],
+      "related_documents": [
+        {"doc_id": "08-api-key-management", "relation": "see_also", "basis": "inferred", "note": "API key handling practices."}
+      ]
+    },
+    {
+      "doc_id": "13-support-policy-and-sla",
+      "filename": "13-support-policy-and-sla.md",
+      "title": "Support Policy and SLA",
+      "category": "support",
+      "source_type": "policy",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Detailed support policy that 02 defers to."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": {"value": "2026-02-10", "kind": "last_updated", "evidence": "Last updated: 2026-02-10"},
+      "topics": ["support", "sla", "severity-levels", "response-times", "business-hours"],
+      "related_documents": [
+        {"doc_id": "02-plans-and-pricing", "relation": "see_also", "basis": "inferred", "note": "Plan-level support summary."}
+      ]
+    },
+    {
+      "doc_id": "14-refund-and-cancellation-policy",
+      "filename": "14-refund-and-cancellation-policy.md",
+      "title": "Refund and Cancellation Policy",
+      "category": "plans-and-billing",
+      "source_type": "policy",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Self-described policy summary; contracts prevail where different."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": {"value": "2026-01-12", "kind": "last_updated", "evidence": "Last updated: 2026-01-12"},
+      "topics": ["refunds", "cancellation", "annual-subscriptions", "monthly-subscriptions", "downgrades", "trials", "billing"],
+      "related_documents": [
+        {"doc_id": "25-billing-faq", "relation": "see_also", "basis": "inferred", "note": "FAQ restating cancellation and refund rules."}
+      ]
+    },
+    {
+      "doc_id": "15-data-residency-and-hosting",
+      "filename": "15-data-residency-and-hosting.md",
+      "title": "Data Residency and Hosting",
+      "category": "policy-and-compliance",
+      "source_type": "policy",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Detailed hosting policy that 02 defers to."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": {"value": "2026-02-01", "kind": "last_updated", "evidence": "Last updated: 2026-02-01"},
+      "topics": ["data-residency", "hosting", "regions", "on-prem", "plan-availability"],
+      "related_documents": [
+        {"doc_id": "02-plans-and-pricing", "relation": "see_also", "basis": "inferred", "note": "Plan-level summary of residency guarantees."}
+      ]
+    },
+    {
+      "doc_id": "16-api-overview",
+      "filename": "16-api-overview.md",
+      "title": "API Overview",
+      "category": "api-and-developer",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["api", "authentication", "pagination", "errors", "status-codes", "plan-availability"],
+      "related_documents": [
+        {"doc_id": "17-api-authentication", "relation": "defers_to", "basis": "explicit", "evidence": "See the authentication documentation for details."},
+        {"doc_id": "18-api-rate-limits", "relation": "see_also", "basis": "inferred", "note": "429 responses are described here; limits are in 18."}
+      ]
+    },
+    {
+      "doc_id": "17-api-authentication",
+      "filename": "17-api-authentication.md",
+      "title": "API Authentication",
+      "category": "api-and-developer",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["api-authentication", "bearer-tokens", "personal-keys", "workspace-keys", "revocation", "401-403-errors"],
+      "related_documents": [
+        {"doc_id": "08-api-key-management", "relation": "see_also", "basis": "inferred", "note": "Key lifecycle and creation roles."}
+      ]
+    },
+    {
+      "doc_id": "18-api-rate-limits",
+      "filename": "18-api-rate-limits.md",
+      "title": "API Rate Limits",
+      "category": "api-and-developer",
+      "source_type": "reference",
+      "authority": {
+        "level": "authoritative",
+        "basis": "explicit",
+        "evidence": "This page is the authoritative source for current standard limits unless a contract states otherwise.",
+        "authoritative_for": ["current default API rate limits by plan"]
+      },
+      "status": {"value": "current", "basis": "explicit", "evidence": "This document defines the current default AtlasFlow API rate-limit behavior."},
+      "date": {"value": "2026-01-15", "kind": "last_updated", "evidence": "Last updated: 2026-01-15"},
+      "topics": ["api", "rate-limits", "plan-limits", "429-errors", "retry-after"],
+      "related_documents": [
+        {"doc_id": "28-legacy-api-quickstart", "relation": "authoritative_over", "basis": "explicit", "evidence": "Older onboarding or quickstart material may describe prior defaults."},
+        {"doc_id": "27-release-notes-2025-10", "relation": "authoritative_over", "basis": "inferred", "note": "Release notes record superseded limits; 18 holds the current ones."}
+      ]
+    },
+    {
+      "doc_id": "19-webhooks",
+      "filename": "19-webhooks.md",
+      "title": "Webhooks",
+      "category": "api-and-developer",
+      "source_type": "reference",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["webhooks", "retries", "signing", "idempotency", "plan-availability"],
+      "related_documents": [
+        {"doc_id": "18-api-rate-limits", "relation": "see_also", "basis": "inferred", "note": "Webhooks are recommended over polling to avoid rate limits."}
+      ]
+    },
+    {
+      "doc_id": "20-jira-integration",
+      "filename": "20-jira-integration.md",
+      "title": "Jira Integration",
+      "category": "integrations",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["jira", "integrations", "field-mapping", "sync-direction", "troubleshooting"],
+      "related_documents": [
+        {"doc_id": "23-why-did-my-automation-fail", "relation": "see_also", "basis": "inferred", "note": "Jira reconnects break automations."}
+      ]
+    },
+    {
+      "doc_id": "21-invite-and-manage-users",
+      "filename": "21-invite-and-manage-users.md",
+      "title": "Invite and Manage Users",
+      "category": "access-and-identity",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred"},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["user-management", "invites", "deactivation", "removal", "historical-records", "email-delivery"],
+      "related_documents": [
+        {"doc_id": "10-email-notifications", "relation": "see_also", "basis": "explicit", "evidence": "If email continues unexpectedly, also review the email notification and billing guidance documents."},
+        {"doc_id": "25-billing-faq", "relation": "see_also", "basis": "explicit", "evidence": "If email continues unexpectedly, also review the email notification and billing guidance documents."}
+      ]
+    },
+    {
+      "doc_id": "22-exporting-reports",
+      "filename": "22-exporting-reports.md",
+      "title": "Exporting Reports",
+      "category": "reporting",
+      "source_type": "guide",
+      "authority": {"level": "standard", "basis": "inferred", "note": "Detailed export guide that 05 defers to."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["exports", "scheduled-exports", "manual-exports", "export-formats", "troubleshooting"],
+      "related_documents": [
+        {"doc_id": "05-reporting-and-dashboards", "relation": "see_also", "basis": "inferred", "note": "Overview of dashboards and exports."}
+      ]
+    },
+    {
+      "doc_id": "23-why-did-my-automation-fail",
+      "filename": "23-why-did-my-automation-fail.md",
+      "title": "Why Did My Automation Fail?",
+      "category": "workflows-and-automation",
+      "source_type": "troubleshooting",
+      "authority": {"level": "supporting", "basis": "inferred", "note": "Troubleshooting checklist; defers to product documentation for rules."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["automation-failures", "troubleshooting", "draft-vs-published", "rate-limits", "permissions", "integrations"],
+      "related_documents": [
+        {"doc_id": "20-jira-integration", "relation": "see_also", "basis": "inferred", "note": "Jira reconnect failure mode."},
+        {"doc_id": "18-api-rate-limits", "relation": "see_also", "basis": "inferred", "note": "Rate limiting as a failure cause."},
+        {"doc_id": "04-workflows-overview", "relation": "see_also", "basis": "inferred", "note": "Draft/published and pause behavior."}
+      ]
+    },
+    {
+      "doc_id": "24-cannot-log-in",
+      "filename": "24-cannot-log-in.md",
+      "title": "Cannot Log In",
+      "category": "access-and-identity",
+      "source_type": "troubleshooting",
+      "authority": {"level": "supporting", "basis": "inferred", "note": "Troubleshooting guide; defers to SSO and security documents for rules."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["login", "sso", "password-reset", "invites", "troubleshooting", "fallback-admin"],
+      "related_documents": [
+        {"doc_id": "07-sso-setup", "relation": "see_also", "basis": "inferred", "note": "SSO enforcement and fallback access."},
+        {"doc_id": "21-invite-and-manage-users", "relation": "see_also", "basis": "inferred", "note": "Expired invites."}
+      ]
+    },
+    {
+      "doc_id": "25-billing-faq",
+      "filename": "25-billing-faq.md",
+      "title": "Billing FAQ",
+      "category": "plans-and-billing",
+      "source_type": "faq",
+      "authority": {"level": "supporting", "basis": "inferred", "note": "FAQ restating rules from the refund/cancellation policy and roles reference."},
+      "status": {"value": "current", "basis": "inferred"},
+      "date": null,
+      "topics": ["billing", "invoices", "payment-methods", "cancellation", "refunds", "billing-contacts", "proration"],
+      "related_documents": [
+        {"doc_id": "14-refund-and-cancellation-policy", "relation": "see_also", "basis": "inferred", "note": "Detailed policy behind the FAQ answers."},
+        {"doc_id": "10-email-notifications", "relation": "see_also", "basis": "inferred", "note": "Billing contacts receive invoice email."},
+        {"doc_id": "21-invite-and-manage-users", "relation": "see_also", "basis": "inferred", "note": "Removed users who remain billing contacts."}
+      ]
+    },
+    {
+      "doc_id": "26-release-notes-2026-01",
+      "filename": "26-release-notes-2026-01.md",
+      "title": "Release Notes – January 2026",
+      "category": "product-updates",
+      "source_type": "release_notes",
+      "authority": {
+        "level": "supporting",
+        "basis": "explicit",
+        "evidence": "When in doubt, use the latest product documentation and plan/policy pages rather than historical release notes alone."
+      },
+      "status": {"value": "current", "basis": "inferred", "note": "Most recent release notes in the corpus; its stated values agree with 18-api-rate-limits and 09-slack-integration."},
+      "date": {"value": "2026-01-15", "kind": "release_window", "evidence": "Release window: 2026-01-15"},
+      "topics": ["release-notes", "rate-limits", "slack-approvals", "scheduled-exports", "billing-admin"],
+      "related_documents": [
+        {"doc_id": "18-api-rate-limits", "relation": "defers_to", "basis": "explicit", "evidence": "See the API rate-limit documentation for the current authoritative values by plan."},
+        {"doc_id": "27-release-notes-2025-10", "relation": "supersedes", "basis": "inferred", "note": "Updates the Growth rate limit (120 to 180) and Slack approval availability."},
+        {"doc_id": "09-slack-integration", "relation": "see_also", "basis": "inferred", "note": "Current Slack plan availability."}
+      ]
+    },
+    {
+      "doc_id": "27-release-notes-2025-10",
+      "filename": "27-release-notes-2025-10.md",
+      "title": "Release Notes – October 2025",
+      "category": "product-updates",
+      "source_type": "release_notes",
+      "authority": {
+        "level": "historical",
+        "basis": "explicit",
+        "evidence": "This document reflects platform behavior at the time of the October 2025 release."
+      },
+      "status": {
+        "value": "historical",
+        "basis": "explicit",
+        "evidence": "Later product updates may supersede specific limits or feature availability described here."
+      },
+      "date": {"value": "2025-10-07", "kind": "release_window", "evidence": "Release window: 2025-10-07"},
+      "topics": ["release-notes", "billing-admin", "rate-limits", "slack-approvals"],
+      "related_documents": [
+        {"doc_id": "26-release-notes-2026-01", "relation": "superseded_by", "basis": "inferred", "note": "Growth limit 120 -> 180 and Slack approvals Enterprise-only -> Growth+Enterprise."},
+        {"doc_id": "18-api-rate-limits", "relation": "superseded_by", "basis": "inferred", "note": "Current authoritative rate limits."}
+      ]
+    },
+    {
+      "doc_id": "28-legacy-api-quickstart",
+      "filename": "28-legacy-api-quickstart.md",
+      "title": "Legacy API Quickstart",
+      "category": "api-and-developer",
+      "source_type": "legacy_guide",
+      "authority": {
+        "level": "historical",
+        "basis": "inferred",
+        "evidence": "This quickstart was originally written for early Growth onboarding and may not reflect the latest product defaults or terminology.",
+        "note": "The document only hedges ('may not reflect'); classification as historical is the curator's conclusion, supported by its 2025-05 review date and the 120/min Growth limit contradicted by 18-api-rate-limits."
+      },
+      "status": {
+        "value": "historical",
+        "basis": "inferred",
+        "evidence": "This quickstart was originally written for early Growth onboarding and may not reflect the latest product defaults or terminology.",
+        "note": "Uses the retired 'team administrator' term and the superseded 120/min Growth limit."
+      },
+      "date": {"value": "2025-05", "kind": "last_reviewed", "evidence": "Last reviewed: 2025-05"},
+      "topics": ["legacy", "api-quickstart", "rate-limits", "api-keys"],
+      "related_documents": [
+        {"doc_id": "18-api-rate-limits", "relation": "superseded_by", "basis": "inferred", "note": "18 states that older quickstart material may describe prior defaults and is authoritative."},
+        {"doc_id": "17-api-authentication", "relation": "see_also", "basis": "inferred", "note": "Current authentication guidance."}
+      ]
+    }
+  ]
+}

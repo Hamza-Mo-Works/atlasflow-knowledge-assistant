@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     max_retrieval_retries: int = Field(default=1, ge=0, le=1)
     chunk_max_tokens: int = Field(default=500, gt=0)
     chunk_overlap_tokens: int = Field(default=50, ge=0)
+    # "tiktoken" gives exact counts (cl100k_base matches text-embedding-3-small) and needs
+    # its vocabulary cached locally; "approx" is an offline estimate for tests only.
+    tokenizer: Literal["tiktoken", "approx"] = "tiktoken"
+    tokenizer_encoding: str = "cl100k_base"
 
     # --- Guardrails, memory, runtime ---
     max_query_chars: int = Field(default=1000, gt=0)

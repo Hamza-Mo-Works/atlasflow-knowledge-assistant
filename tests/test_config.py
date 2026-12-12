@@ -28,6 +28,7 @@ def test_defaults() -> None:
     assert (s.dense_top_k, s.bm25_top_k, s.rerank_candidates) == (15, 15, 20)
     assert s.max_retrieval_retries == 1
     assert (s.chunk_max_tokens, s.chunk_overlap_tokens) == (500, 50)
+    assert (s.tokenizer, s.tokenizer_encoding) == ("tiktoken", "cl100k_base")
     assert s.embedding_model == "text-embedding-3-small"
     assert s.embedding_dimensions == 1536
     assert s.pinecone_metric == "cosine"
@@ -59,6 +60,8 @@ def test_empty_env_value_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
         ("FINAL_CONTEXT_K", "0"),
         ("CHUNK_MAX_TOKENS", "0"),
         ("RAG_MODE", "turbo"),
+        ("TOKENIZER", "bogus"),
+        ("TOKENIZER", "auto"),  # silent fallback mode no longer exists
         ("MAX_RETRIEVAL_RETRIES", "2"),
         ("MAX_RETRIEVAL_RETRIES", "-1"),
         ("REQUEST_TIMEOUT_S", "0"),
