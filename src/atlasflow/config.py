@@ -1,0 +1,146 @@
+"""Centralized, validated application configuration.
+
+Design rules:
+- Constructing ``Settings`` never needs API keys, so offline development and
+  tests work. Credentials are checked lazily by the ``require_*`` methods,
+  which are called only when an external client is initialized.
+- Importing this module performs no network calls and creates no clients.
+- Default paths are anchored to the project root, not the working directory.
+- LangSmith tracing is off unless explicitly enabled and a key is present.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Known OpenAI embedding models: (max dimensions, True if dimensions are fixed).
+# Unknown models are rejected explicitly rather than guessed.
+EMBEDDING_MODEL_LIMITS: dict[str, tuple[int, bool]] = {
+    "text-embedding-3-small": (1536, False),
+    "text-embedding-3-large": (3072, False),
+    "text-embedding-ada-002": (1536, True),
+}
+
+
+class ConfigError(RuntimeError):
+    """Raised when required configuration is missing or invalid at use time."""
+
+
+class Settings(BaseSettings):
+    """Application settings, loaded from environment variables and ``.env``."""
+
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,  # empty placeholders in .env mean "use default"
+        extra="ignore",
+    )
+
+    # --- Secrets (optional at construction time) ---
+    openai_api_key: SecretStr | None = None
+    pinecone_api_key: SecretStr | None = None
+    langsmith_api_key: SecretStr | None = None
+
+    # --- Pinecone ---
+    pinecone_index_name: str | None = None
+    pinecone_namespace: str | None = None
+    pinecone_cloud: str | None = None
+    pinecone_region: str | None = None
+    pinecone_metric: Literal["cosine", "dotproduct", "euclidean"] = "cosine"
+
+    # --- Models ---
+    chat_model: str | None = None
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = Field(default=1536, gt=0)
+    reranker_model: str = "bge-reranker-v2-m3"  # Pinecone managed reranker
+
+    # --- Pipeline ---
+    rag_mode: Literal["baseline", "adaptive"] = "adaptive"
+    dense_top_k: int = Field(default=15, gt=0)
+    bm25_top_k: int = Field(default=15, gt=0)
+    rerank_candidates: int = Field(default=20, gt=0)
+    final_context_k: int = Field(default=6, gt=0)
+    rrf_k: int = Field(default=60, gt=0)
+    max_retrieval_retries: int = Field(default=1, ge=0, le=1)
+    chunk_max_tokens: int = Field(default=500, gt=0)
+    chunk_overlap_tokens: int = Field(default=50, ge=0)
+
+    # --- Guardrails, memory, runtime ---
+    max_query_chars: int = Field(default=1000, gt=0)
+    history_turns: int = Field(default=4, gt=0)
+    request_timeout_s: float = Field(default=30.0, gt=0)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # --- LangSmith (off by default) ---
+    langsmith_tracing: bool = False
+    langsmith_project: str | None = None
+
+    # --- Paths (relative overrides resolve against the project root) ---
+    kb_dir: Path = PROJECT_ROOT / "atlasflow_knowledge_base"
+    artifacts_dir: Path = PROJECT_ROOT / "artifacts"
+    manifest_path: Path = PROJECT_ROOT / "config" / "document_manifest.json"
+
+    @field_validator("kb_dir", "artifacts_dir", "manifest_path")
+    @classmethod
+    def _resolve_against_project_root(cls, value: Path) -> Path:
+        return value if value.is_absolute() else (PROJECT_ROOT / value).resolve()
+
+    @model_validator(mode="after")
+    def _validate_relationships(self) -> "Settings":
+        if self.chunk_overlap_tokens >= self.chunk_max_tokens:
+            raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_MAX_TOKENS")
+        if self.final_context_k > self.rerank_candidates:
+            raise ValueError("FINAL_CONTEXT_K must not exceed RERANK_CANDIDATES")
+
+        limits = EMBEDDING_MODEL_LIMITS.get(self.embedding_model)
+        if limits is None:
+            known = ", ".join(sorted(EMBEDDING_MODEL_LIMITS))
+            raise ValueError(f"Unsupported EMBEDDING_MODEL; known models: {known}")
+        max_dims, fixed = limits
+        if fixed and self.embedding_dimensions != max_dims:
+            raise ValueError(f"{self.embedding_model} requires EMBEDDING_DIMENSIONS={max_dims}")
+        if self.embedding_dimensions > max_dims:
+            raise ValueError(
+                f"EMBEDDING_DIMENSIONS exceeds the {max_dims} supported by {self.embedding_model}"
+            )
+        return self
+
+    # --- Derived flags ---
+    @property
+    def langsmith_enabled(self) -> bool:
+        """True only when tracing is explicitly enabled AND a key is configured."""
+        return self.langsmith_tracing and self.langsmith_api_key is not None
+
+    # --- Lazy credential checks (call when initializing the external service) ---
+    def require_openai_key(self) -> str:
+        if self.openai_api_key is None:
+            raise ConfigError("Missing required setting: OPENAI_API_KEY")
+        return self.openai_api_key.get_secret_value()
+
+    def require_chat_model(self) -> str:
+        if not self.chat_model:
+            raise ConfigError("Missing required setting: CHAT_MODEL")
+        return self.chat_model
+
+    def require_pinecone_settings(self) -> tuple[str, str]:
+        """Return ``(api_key, index_name)`` or raise naming what is missing."""
+        missing = []
+        if self.pinecone_api_key is None:
+            missing.append("PINECONE_API_KEY")
+        if not self.pinecone_index_name:
+            missing.append("PINECONE_INDEX_NAME")
+        if missing:
+            raise ConfigError("Missing required settings: " + ", ".join(missing))
+        assert self.pinecone_api_key is not None and self.pinecone_index_name is not None
+        return self.pinecone_api_key.get_secret_value(), self.pinecone_index_name
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings (loaded once)."""
+    return Settings()

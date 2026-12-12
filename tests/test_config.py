@@ -1,0 +1,163 @@
+"""Offline tests for centralized configuration. No network, no real .env."""
+
+import os
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from atlasflow.config import PROJECT_ROOT, ConfigError, Settings
+
+FAKE_KEY = "sk-test-FAKE-secret-value-123"
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove any real setting from the process environment."""
+    for field_name in Settings.model_fields:
+        monkeypatch.delenv(field_name.upper(), raising=False)
+
+
+def make_settings() -> Settings:
+    return Settings(_env_file=None)
+
+
+def test_defaults() -> None:
+    s = make_settings()
+    assert s.rag_mode == "adaptive"
+    assert (s.dense_top_k, s.bm25_top_k, s.rerank_candidates) == (15, 15, 20)
+    assert s.max_retrieval_retries == 1
+    assert (s.chunk_max_tokens, s.chunk_overlap_tokens) == (500, 50)
+    assert s.embedding_model == "text-embedding-3-small"
+    assert s.embedding_dimensions == 1536
+    assert s.pinecone_metric == "cosine"
+    assert s.reranker_model == "bge-reranker-v2-m3"
+    assert s.langsmith_tracing is False
+
+
+def test_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DENSE_TOP_K", "10")
+    monkeypatch.setenv("RAG_MODE", "baseline")
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "512")
+    s = make_settings()
+    assert s.dense_top_k == 10
+    assert s.rag_mode == "baseline"
+    assert s.embedding_dimensions == 512
+
+
+def test_empty_env_value_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAX_QUERY_CHARS", "")
+    assert make_settings().max_query_chars == 1000
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DENSE_TOP_K", "0"),
+        ("BM25_TOP_K", "-1"),
+        ("RERANK_CANDIDATES", "0"),
+        ("FINAL_CONTEXT_K", "0"),
+        ("CHUNK_MAX_TOKENS", "0"),
+        ("RAG_MODE", "turbo"),
+        ("MAX_RETRIEVAL_RETRIES", "2"),
+        ("MAX_RETRIEVAL_RETRIES", "-1"),
+        ("REQUEST_TIMEOUT_S", "0"),
+        ("EMBEDDING_DIMENSIONS", "0"),
+        ("EMBEDDING_DIMENSIONS", "4096"),
+        ("EMBEDDING_MODEL", "not-a-model"),
+        ("PINECONE_METRIC", "manhattan"),
+        ("CHUNK_OVERLAP_TOKENS", "500"),
+        ("FINAL_CONTEXT_K", "25"),
+    ],
+)
+def test_invalid_values_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_fixed_dimension_model_rejects_other_dimensions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-ada-002")
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "512")
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_missing_credentials_do_not_block_construction() -> None:
+    s = make_settings()
+    assert s.openai_api_key is None
+    assert s.pinecone_api_key is None
+
+
+def test_require_helpers_name_missing_variable_only() -> None:
+    s = make_settings()
+    with pytest.raises(ConfigError, match="OPENAI_API_KEY"):
+        s.require_openai_key()
+    with pytest.raises(ConfigError, match="CHAT_MODEL"):
+        s.require_chat_model()
+    with pytest.raises(ConfigError) as exc:
+        s.require_pinecone_settings()
+    assert "PINECONE_API_KEY" in str(exc.value)
+    assert "PINECONE_INDEX_NAME" in str(exc.value)
+
+
+def test_require_helpers_return_values_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("PINECONE_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("PINECONE_INDEX_NAME", "test-index")
+    monkeypatch.setenv("CHAT_MODEL", "some-model")
+    s = make_settings()
+    assert s.require_openai_key() == FAKE_KEY
+    assert s.require_chat_model() == "some-model"
+    assert s.require_pinecone_settings() == (FAKE_KEY, "test-index")
+
+
+def test_secrets_are_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("PINECONE_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("LANGSMITH_API_KEY", FAKE_KEY)
+    s = make_settings()
+    for rendered in (repr(s), str(s), s.model_dump_json(), str(s.model_dump())):
+        assert FAKE_KEY not in rendered
+
+
+def test_default_paths_anchored_to_project_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    s = make_settings()
+    assert s.kb_dir == PROJECT_ROOT / "atlasflow_knowledge_base"
+    assert s.artifacts_dir == PROJECT_ROOT / "artifacts"
+    assert s.manifest_path == PROJECT_ROOT / "config" / "document_manifest.json"
+    assert all(p.is_absolute() for p in (s.kb_dir, s.artifacts_dir, s.manifest_path))
+
+
+def test_relative_path_override_resolves_against_project_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ARTIFACTS_DIR", "out/generated")
+    assert make_settings().artifacts_dir == (PROJECT_ROOT / "out" / "generated").resolve()
+
+
+def test_langsmith_disabled_by_default() -> None:
+    assert make_settings().langsmith_enabled is False
+
+
+def test_langsmith_requires_key_even_if_tracing_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    assert make_settings().langsmith_enabled is False
+    monkeypatch.setenv("LANGSMITH_API_KEY", FAKE_KEY)
+    assert make_settings().langsmith_enabled is True
+
+
+def test_constructing_settings_does_not_modify_environment() -> None:
+    before = dict(os.environ)
+    make_settings()
+    assert dict(os.environ) == before

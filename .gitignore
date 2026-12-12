@@ -1,0 +1,41 @@
+# Private notes and assessment materials
+/Notes/
+/atlasflow_knowledge_base/
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Testing and code quality
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Generated data and indexes
+artifacts/
+cache/
+logs/
+*.log
+
+# Local development settings
+.vscode/
+.idea/
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Operating system files
+.DS_Store
+Thumbs.db
