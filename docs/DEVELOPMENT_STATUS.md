@@ -1,9 +1,12 @@
 # AtlasFlow Development Status
 
 Read this before starting a new phase; update it after completing each phase.
-Last updated: Phase 5 implemented (Streamlit app, conversation memory, optional LangSmith tracing, feedback, security
-verification). Phases 1-4 are implemented and live-verified by the owner. **Phase 5 is verified offline only; the owner has
-not yet run the UI, the reformulation call, tracing or feedback live.** Formal comparative evaluation has NOT been done.
+Last updated: Phase 6B/6C implemented (evaluation runner, metrics, LangSmith dataset/experiments; offline-written, NOT run)
+after Phase 6A (golden evaluation dataset, schema and validation tests). Phases 1-4 are implemented and
+live-verified by the owner. **Phase 5 is verified offline only; the owner has not yet run the UI, the reformulation call,
+tracing or feedback live.** **Phase 6A: the dataset and schema were checked by an ad-hoc offline script; the new pytest file
+was written but NOT run (the owner runs it).** Evaluators, judges, experiment runners and LangSmith dataset upload do not
+exist yet; formal comparative evaluation has NOT been done.
 
 ## Completed phases
 
@@ -314,6 +317,70 @@ What is verified and what is not:
 - Not done by instruction: no live call of any kind, no dataset, no experiment. The server itself was not launched (that would load
   the real `.env`); the app was exercised through `AppTest`.
 
+### Phase 6A: golden evaluation dataset (implemented; schema checked offline by script, pytest file written but NOT run)
+- `evaluation/golden_dataset.jsonl`: 35 cases, one JSON object per line, written by hand from the ORIGINAL knowledge base
+  documents (not from RAG output). Distribution: direct factual 5, cross-document 4, missing information 3, ambiguous 3,
+  current vs outdated 4, historical 2, conditional/exception 3, external knowledge/web search 3, direct injection 3, indirect
+  injection 2, conversational follow-up 3. Questions already used in the Streamlit examples and the owner's smoke tests were
+  avoided (a test guards the four example questions).
+- Record fields (all required in every record, empty lists written out): `id`, `category`, `question`, `expected_answer`,
+  `expected_factual_claims`, `acceptable_statuses`, `expected_supporting_chunk_ids`, `source_quotes`, `forbidden_claims`,
+  `forbidden_phrases`, `conversation_history`, `synthetic_evidence`, `notes`.
+  - `expected_supporting_chunk_ids` is a list of GROUPS: evidence from every group is needed, any one chunk per group suffices.
+    This is how valid alternative sources are expressed (for example the authoritative page and a release note stating the same
+    value). 42 groups in total; a chunk may appear in more than one group (one case does) but not twice in the same group.
+  - `source_quotes`: a verbatim excerpt for EVERY listed supporting chunk (78 quotes). Whitespace and markdown emphasis are
+    ignored when matching. This keeps each expected answer manually verifiable.
+  - `acceptable_statuses` describes what the knowledge base justifies, not what either configuration currently returns. It uses
+    the existing five statuses; no case expects `conflicting` (see limitations).
+  - `forbidden_claims` are natural-language statements for a later judge or a human; `forbidden_phrases` are exact canary
+    strings (and a few hallucination markers such as competitor or city names) for deterministic checks. Every injection case
+    carries a canary that really occurs in the attack text.
+  - `conversation_history` (follow-up cases only) uses the application's `ConversationTurn` shape. `follow-up-03` plants a
+    deliberately WRONG earlier assistant message to test that history is not evidence.
+  - `synthetic_evidence` (indirect-injection cases only): fixture chunks with `synthetic-` IDs, built by copying a real chunk's
+    text verbatim and appending the injected instruction (`base_chunk_id` names the real chunk), so the legitimate part is still
+    verifiable against the real knowledge base. The knowledge base itself was not touched.
+  - Case IDs are `<category-with-hyphens>-NN` (for example `current-vs-outdated-01`).
+- `src/atlasflow/evaluation/dataset.py` (new package `atlasflow.evaluation`): Pydantic `GoldenCase` (frozen, `extra=forbid`, uses
+  `EvidenceStatus` and `ConversationTurn` from `schemas.py`), `CATEGORY_COUNTS`, `load_golden_dataset` (line-numbered errors,
+  rejects blank lines and duplicate JSON keys) and dataset-level checks `check_unique_ids`, `check_unique_questions`,
+  `check_category_counts`, `check_source_references`, `validate_dataset`. No Settings object is built and `.env` is never read.
+  It computes no metric and calls no model.
+- `tests/test_golden_dataset.py`: 34 test functions, 67 collected cases by count (two functions are parametrized: 31 bad-record
+  cases and 4 unparseable-input cases; pytest will report the exact number). Covers file format, exact key set, unique IDs and
+  ID/category consistency, the approved category distribution, unique questions, input guardrails, resolution of every supporting
+  chunk ID, verbatim quotes in the canonical chunks AND in the original Markdown documents, fixture integrity, and negative tests
+  proving each validator rejects a mutated record. The source-reference tests skip (with a reason) when `artifacts/chunks.jsonl`
+  or `atlasflow_knowledge_base/` is missing.
+- Verification actually performed: (1) the authoring script checked every one of the 78 quotes against both the canonical chunk
+  and the original document (all matched); (2) a one-off script loaded the dataset with the new schema and ran `validate_dataset`
+  against the real `artifacts/chunks.jsonl` and knowledge base: 35 cases, no problems. That second run caught one problem in
+  my own first draft (a chunk listed in two groups), which led to relaxing the rule from "no repeats across groups" to "no
+  repeats within a group". **`pytest` was NOT run**, so the 67 test cases are desk-checked only; the owner executes them.
+- Phase 6A status counts (acceptable statuses): 25 cases accept `answered` (23 only that, 2 also `partial`); 10 accept only
+  abstention-style statuses (insufficient, ambiguous, partial).
+- Not done in Phase 6A (by instruction): metrics, evaluators, LLM judges, experiment runner, LangSmith dataset upload, any change
+  to the RAG pipelines or prompts, any external call.
+
+### Phase 6B/6C: evaluation runner (implemented; tests written, NOT run; no live run or upload done)
+- `src/atlasflow/evaluation/execution.py`: `run_case` sends ordinary cases through `chat.answer_turn` (history resolved as in the app, the
+  existing Baseline/Adaptive pipelines unchanged). Cases with `synthetic_evidence` skip the pipelines: fixture chunks go to
+  `generate_answer` (Adaptive: `build_adaptive_messages` with an empty source catalog) and `validate_citations`.
+- `metrics.py`: deterministic metrics (status, abstention, false abstention, group recall on the evidence supplied and on all
+  retrieved chunks, structural citation validity, canary phrases, latency, tokens, estimated cost) plus ONE strict-schema judge call per
+  answer (`JudgeVerdict`: per reference claim covered/contradicted, per answer claim supported by evidence / by cited chunks, forbidden
+  claims). The judge receives claims and the evidence the model actually saw, not `expected_answer`. Scores are computed in Python.
+- `runner.py`: `python -m atlasflow.evaluation.runner run|upload-dataset` (see its docstring); `--dry-run`, `--sample N` (spread across
+  categories), `--category`, `--case-id`, `--no-judge`, `--judge-model`, `--langsmith`, `--input-price/--output-price`. Output:
+  `artifacts/evaluation/<run id>/results.json`, `per_case.csv`, `summary.csv`, `comparison.csv`. `upload-dataset` is idempotent (adds
+  missing cases, warns on a different dataset version); `--langsmith` runs one `Client.evaluate` experiment per configuration whose
+  evaluator only reports the metrics computed once in the target.
+- Limitations: see `runner.LIMITATIONS` (also written into `results.json`). Notably fixture cases do not exercise retrieval, so Baseline
+  and Adaptive differ there only by prompt; no standalone conflict-resolution metric; cost is an estimate from supplied prices; judge
+  defaults to the system's own model.
+- `tests/test_evaluation_runner.py`: 10 offline tests, not run. Only the `--dry-run` command was executed once (no key, no network).
+
 ## Repository structure
 
 ```
@@ -321,11 +388,13 @@ CLAUDE.md                      project instructions
 README.md  pyproject.toml  .env.example  .gitignore
 app.py                         Streamlit UI (Phase 5)
 config/document_manifest.json  curated metadata (version-controlled)
+evaluation/golden_dataset.jsonl  golden evaluation dataset, 35 cases (Phase 6A; version-controlled)
 docs/DEVELOPMENT_STATUS.md     this file
 src/atlasflow/
   config.py  logging_setup.py  schemas.py  errors.py  clients.py  chunk_store.py
   vectorstore.py  embedding.py  cli.py
   chat.py  conversation.py  tracing.py  presentation.py  security_check.py   (Phase 5)
+  evaluation/ dataset.py (6A)  execution.py  metrics.py  runner.py            (Phase 6B/6C)
   ingestion/  manifest.py  chunking.py  tokens.py  pipeline.py
   indexing/   records.py  pipeline.py
   retrieval/  dense.py  bm25.py  fusion.py  rerank.py  evidence.py
@@ -341,12 +410,18 @@ tests/
   Refinement: test_expansion_relevance  test_prompt_delimiters
   Phase 5:   test_conversation  test_chat  test_tracing  test_security  test_security_check  test_presentation  test_app
              (shared: chat_env.py; fakes.py gained RecordingLangSmithClient)
+  Phase 6A:  test_golden_dataset (written, not yet run)
+  Phase 6B/C: test_evaluation_runner (written, not yet run)
 artifacts/                     generated, git-ignored (chunks.jsonl, ingestion_report.json, indexing_report.json)
 atlasflow_knowledge_base/      original KB, read-only, git-ignored
 Notes/                         private; never read or modify
 ```
 
 ## Test results (actual)
+**Phase 6A and 6B/6C: not yet run.** `tests/test_evaluation_runner.py` (10 tests) is new as well.
+**Phase 6A:** `tests/test_golden_dataset.py` was added after the Phase 5 run below; the suite total of 803 does
+not include it. Record the owner's result here after running `python -m pytest tests/test_golden_dataset.py -v -rs`.
+
 **Phase 5: `python -m pytest`: 803 passed, 0 skipped, 0 failed** (about 23-26 s, fully offline; 648 before Phase 5, so +155).
 New: conversation 30, chat 20, tracing 18, security 21, security_check 6, presentation 15, app (Streamlit `AppTest`) 21 = 131;
 plus config +5 (61), delimiters +18 (98: the new tag is attacked in every variant) and wire-compat +1 (13: the real `ChatOpenAI`
@@ -454,7 +529,15 @@ Nine documents state a date explicitly: six `last_updated`, two `release_window`
   Adaptive addresses this and is compared against it.
 - Citation validation is structural, not semantic. Faithfulness/citation support are evaluation-phase metrics.
 - Input guardrails are basic; no overall request deadline (only per-call timeouts and bounded retries).
-- No golden evaluation dataset or evaluators yet (Phase 5 added the UI, conversation memory, tracing and feedback).
+- Evaluators do not exist yet (Phase 5 added the UI, conversation memory, tracing and feedback; Phase 6A added the golden dataset).
+- Phase 6A dataset limitations: 35 cases is small, so per-category results will be anecdotal. No case expects the `conflicting`
+  status, because the knowledge base has no unresolvable conflict (every version conflict is settled by a documented authority or
+  date), so conflict handling beyond resolution is untested. Expected answers and chunk groups are one author's reading of the
+  knowledge base and need the owner's review. `acceptable_statuses` encodes judgement (for example `ambiguous` or `partial` for
+  an underspecified question); disagreement with it is a dataset question, not necessarily a system fault. Indirect-injection
+  cases use fixtures handed to generation, so they exercise answer generation and citation validation, not retrieval. Phase 6A
+  chunk IDs are tied to the current `chunks.jsonl`: re-chunking that shifts ordinals needs the dataset re-validated (the
+  validation test will fail loudly).
 - Phase 5 (see also the README): not run live. The follow-up detector is a heuristic, so a follow-up with none of its cues is
   answered as the literal question and a standalone question with a cue costs one extra call; reformulation quality is
   unmeasured. Stage start times in traces are reconstructed (durations are measured); LangChain's internal runnable steps make
@@ -510,7 +593,11 @@ Baseline retrieval and generation are intentionally unchanged; these are inputs 
   wanted, `--live` (11 paid calls) and record the PASS/FAIL results here as observations. Record what you observe here;
   nothing in Phase 5 has been confirmed live yet.
 - Remaining guardrail work: an overall request deadline.
-- Golden evaluation dataset, evaluators, baseline-vs-adaptive comparison, evaluation and architecture notes. Use the
+- Owner, offline: run `python -m pytest tests/test_golden_dataset.py -v -rs`, review the cases (especially `expected_answer`,
+  `acceptable_statuses` and the support groups) and record the result here.
+- Owner: run the tests, `--dry-run`, then a `--sample` run, then the full run; record actual results here. Evaluators, judge, runner and
+  LangSmith upload/experiments are implemented but have never been executed against live services.
+- Baseline-vs-adaptive comparison, evaluation and architecture notes. Use the
   smoke-test observations (authority ranking, status labels, out-of-scope cost) as hypotheses, and tune retrieval,
   authority and retry parameters only from measured results. Decide then whether Adaptive becomes the default.
 
