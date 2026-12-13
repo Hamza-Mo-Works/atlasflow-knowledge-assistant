@@ -6,90 +6,178 @@ A small retrieval-augmented generation (RAG) application that answers questions 
 
 Design decisions and trade-offs: [architecture note](docs/ARCHITECTURE.pdf) · Method, results and failure modes: [evaluation note](docs/EVALUATION.pdf)
 
-## Quick start
 
-**Requirements:** Python 3.11, the supplied AtlasFlow knowledge base (28 Markdown documents), OpenAI and Pinecone credentials, and a standard Pinecone vector index. LangSmith is optional. Commands below use PowerShell from the repository root.
+## Quick Start
+
+The repository includes the complete AtlasFlow knowledge base
+(28 Markdown documents). No additional dataset download is required.
+
+### Prerequisites
+
+- Python 3.11
+- Git
+- OpenAI API key
+- Pinecone API key
+
+LangSmith is optional and disabled by default.
+All other configuration values are preconfigured in `.env.example`.
+
+### Step 1 — Clone and install
 
 ```powershell
+git clone <repository-url>
+cd <repository-directory>
+
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+
 python -m pip install -e ".[dev]"
+
 Copy-Item .env.example .env
 ```
 
-On Linux/macOS, activate with `source .venv/bin/activate` and use `cp .env.example .env` instead.
+For Linux/macOS, replace the activation and copy commands with:
 
-Extract the supplied knowledge base zip at the repository root. It creates `atlasflow_knowledge_base/` with the original Markdown filenames directly inside it (or configure `KB_DIR`). Do not rename or modify the documents. The corpus and generated artifacts are excluded from Git by default; obtain the assessment materials separately.
-
-### Review without API keys
-
-You can review most of the system without OpenAI or Pinecone credentials:
-
-```powershell
-# Offline regression suite
-python -m pytest -q -rs
-# Cache the tokenizer vocabulary once while online
-python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
-# Generate the canonical chunks locally (needs the knowledge base; tokenizer cached once while online)
-python -m atlasflow.ingestion.pipeline
-# Preview the golden evaluation without network calls
-python -m atlasflow.evaluation.runner run --dry-run
+```bash
+source .venv/bin/activate
+cp .env.example .env
 ```
 
-The final measured results, their denominators and the failure analysis are in the [evaluation note](docs/EVALUATION.pdf).
+### Step 2 — Configure API credentials
 
-### Configure services
-
-Fill `.env` with your own credentials and index details. The following settings reproduce the evaluated configuration (replace the example key values and use your own index/namespace):
+Open `.env` and provide your own API keys:
 
 ```dotenv
-OPENAI_API_KEY=<your key>
-PINECONE_API_KEY=<your key>
-CHAT_MODEL=gpt-5.4-mini
-EMBEDDING_MODEL=text-embedding-3-small
-EMBEDDING_DIMENSIONS=1536
-PINECONE_INDEX_NAME=atlasflow-vectors
-PINECONE_NAMESPACE=atlasflow-v1
-PINECONE_METRIC=cosine
-RERANKER_MODEL=bge-reranker-v2-m3
-RAG_MODE=baseline
-LANGSMITH_TRACING=false
+OPENAI_API_KEY=your-openai-api-key
+PINECONE_API_KEY=your-pinecone-api-key
 ```
 
-Create a **standard dense vector index** in Pinecone with 1536 dimensions and cosine similarity (not a document-schema index). Use a dedicated namespace for this corpus. The application does not create or delete indexes. If you use a different chat model, it must support native structured output; evaluation results apply only to the tested configuration.
+All remaining settings are preconfigured, including the models,
+Pinecone index name, namespace and retrieval parameters.
 
-### Ingest and index
+Never commit the `.env` file.
+
+### Step 3 — Prepare the knowledge base
+
+Run the following commands from the repository root:
 
 ```powershell
-# Cache the tokenizer vocabulary once while online
 python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
-# Generate the canonical chunks locally
+
 python -m atlasflow.ingestion.pipeline
-# Preview index changes; reads Pinecone but does not embed or write
+```
+
+Expected output: 28 documents processed and 233 canonical chunks.
+
+The ingestion pipeline generates:
+
+- `artifacts/chunks.jsonl`
+- `artifacts/ingestion_report.json`
+
+No OpenAI or Pinecone credentials are needed for ingestion.
+
+### Step 4 — Create the Pinecone vector index
+
+Run the following command to create the configured index
+if it does not already exist:
+
+```powershell
+python -c "from atlasflow.config import get_settings; from pinecone import Pinecone, ServerlessSpec; s=get_settings(); pc=Pinecone(api_key=s.pinecone_api_key.get_secret_value()); name=s.pinecone_index_name; pc.create_index(name=name, dimension=s.embedding_dimensions, metric=s.pinecone_metric, spec=ServerlessSpec(cloud=s.pinecone_cloud, region=s.pinecone_region), deletion_protection='enabled', timeout=120) if not pc.has_index(name) else None; print(pc.describe_index(name))"
+```
+
+The default index configuration is:
+
+| Setting | Value |
+|---|---|
+| Index name | atlasflow-vectors |
+| Namespace | atlasflow-v1 |
+| Vector type | Dense |
+| Dimensions | 1536 |
+| Similarity metric | Cosine |
+| Cloud | AWS |
+| Region | us-east-1 |
+| Embedding model | text-embedding-3-small |
+
+If the index already exists, it is reused.
+An incompatible index must be corrected manually or replaced
+with a new index name in `.env`.
+
+The existing indexing pipeline validates index compatibility
+before generating embeddings.
+
+### Step 5 — Generate embeddings and index documents
+
+```powershell
 python -m atlasflow.indexing.pipeline --dry-run
-# Embed and upsert new/changed chunks
+
 python -m atlasflow.indexing.pipeline
 ```
 
-Expected corpus: **28 documents, 233 chunks**. Ingestion validates the curated manifest and writes `artifacts/chunks.jsonl` and `artifacts/ingestion_report.json`. Indexing checks hashes and index configuration, skips unchanged vectors, and writes `artifacts/indexing_report.json`. It reports stale vectors rather than deleting them automatically; use `--delete-stale` only after reviewing the dry run in your dedicated namespace. Indexing and live questions incur API usage.
+Expected result: 233 vectors indexed in the configured namespace.
 
-### Run the application
+The indexing pipeline is incremental and idempotent.
+Running it again skips unchanged chunks rather than creating
+duplicate vectors.
+
+Indexing generates `artifacts/indexing_report.json`.
+
+### Step 6 — Launch the application
 
 ```powershell
 python -m streamlit run app.py
 ```
 
-Open http://localhost:8501. Choose Baseline or Adaptive, submit a question, expand **Supporting sources** to inspect the original text, filename, section and line range, and optionally enable technical diagnostics. Clear the conversation between unrelated questions. The LangSmith toggle controls tracing for new requests in the current session; changes to `.env` require a restart.
+Open http://localhost:8501.
 
-CLI alternative:
+Select Baseline or Adaptive RAG from the sidebar and submit
+a question.
+
+Expand Supporting sources to inspect the evidence, document
+references, section paths and source line ranges.
+
+Enable technical diagnostics to inspect retrieval rankings,
+evidence assessment, token usage and latency.
+
+LangSmith tracing can optionally be enabled for the current
+session when credentials are configured.
+
+### Run the application again
+
+After the initial setup, there is no need to regenerate
+embeddings unless the knowledge base or embedding
+configuration changes.
+
+```powershell
+.venv\Scripts\Activate.ps1
+python -m streamlit run app.py
+```
+
+### CLI alternative
 
 ```powershell
 python -m atlasflow.cli ask "What is the current Growth plan API rate limit?" --mode baseline
+
 python -m atlasflow.cli ask "What is the current Growth plan API rate limit?" --mode adaptive --debug
-python -m atlasflow.cli retrieve "How long are audit logs retained?" --mode adaptive
 ```
 
-The Python entry point is `atlasflow.rag.pipeline.answer_question(question, mode="adaptive")`; `atlasflow.chat.answer_turn` adds conversational query resolution.
+### Review without API keys
+
+The offline regression suite, local ingestion and evaluation
+dry run can be executed without OpenAI or Pinecone credentials.
+
+```powershell
+python -m pytest -q -rs
+
+python -m atlasflow.ingestion.pipeline
+
+python -m atlasflow.evaluation.runner run --dry-run
+```
+
+Initialize the tokenizer vocabulary first as described in Step 3.
+
+Live indexing, question answering and semantic evaluation
+require valid API credentials and incur API usage.
+
 
 ### Example questions
 
@@ -193,6 +281,7 @@ I prioritised grounded answers, honest handling of uncertainty and a measurable 
 
 ```text
 app.py                          Streamlit interface
+atlasflow_knowledge_base/       28 original Markdown documents
 src/atlasflow/                  Configuration, chat, tracing and CLI
   ingestion/                    Markdown ingestion and metadata
   indexing/                     Incremental vector indexing
