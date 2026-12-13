@@ -8,7 +8,7 @@ Design decisions and trade-offs: [architecture note](docs/ARCHITECTURE.pdf) · M
 
 ## Live working Url
 
-[Atlasflow Knowledge Assistant](https://atlasflow-knowledge-assistant.streamlit.app/){:target="_blank"}
+[Atlasflow Knowledge Assistant](https://atlasflow-knowledge-assistant.streamlit.app/)
 
 ## Quick Start
 
