@@ -25,7 +25,11 @@ htmlcov/
 .mypy_cache/
 
 # Generated data and indexes
-artifacts/
+# Generated data and indexes
+/artifacts/*
+!/artifacts/chunks.jsonl
+!/artifacts/ingestion_report.json
+
 cache/
 logs/
 *.log

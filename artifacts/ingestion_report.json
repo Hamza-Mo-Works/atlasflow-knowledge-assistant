@@ -1,0 +1,132 @@
+{
+  "chunk_count": 233,
+  "chunk_max_tokens": 500,
+  "chunk_overlap_tokens": 50,
+  "chunks_over_limit": 0,
+  "corpus_sha256": "42ca9325d2c81fd553a7686c18785156d9b7b929f47f564d55f7b8edcce56652",
+  "document_count": 28,
+  "documents": {
+    "01-company-overview": {
+      "chunks": 11,
+      "source_sha256": "6a21651db8793b23a55548b2df0ece2173646fc3f8c18fe8b6026c06df153c5c"
+    },
+    "02-plans-and-pricing": {
+      "chunks": 10,
+      "source_sha256": "ef80fc5e85bb3fdfe14d3ff3335f1a76e45a65ccd8470e7c382c381750208fab"
+    },
+    "03-user-roles-and-permissions": {
+      "chunks": 13,
+      "source_sha256": "297860e83c04eb046f4ed7785e8ad3e44867a38acee12dd45b0a9f4feedbbda7"
+    },
+    "04-workflows-overview": {
+      "chunks": 15,
+      "source_sha256": "493b89ae731cdff967db9fa258947e7b0c1f3fecb3226f5d35d5837f979b7a0c"
+    },
+    "05-reporting-and-dashboards": {
+      "chunks": 8,
+      "source_sha256": "d59c4c21c612ded0a1eb3f82e2dc87752c09803ad727f96e1d728c59549b6da8"
+    },
+    "06-workspace-settings": {
+      "chunks": 9,
+      "source_sha256": "f9d3682e56228bc86d091d32de5ca728db3af96cb709e466040d83af7c0897a2"
+    },
+    "07-sso-setup": {
+      "chunks": 9,
+      "source_sha256": "58c8b2d0a24a67ba4aa64f5db3fa3bb391f560cf65778b554ded03724dc4a841"
+    },
+    "08-api-key-management": {
+      "chunks": 7,
+      "source_sha256": "d9b837ca5b71e740d3eca2b1fe5cdb91f60cb0ab7df5b4326d043c4b5bfeec6f"
+    },
+    "09-slack-integration": {
+      "chunks": 10,
+      "source_sha256": "b0d8ae518fbce9734a25ad337ab155d8c86eb46bcb6dd7a7dbf88ca6c0f7f5ea"
+    },
+    "10-email-notifications": {
+      "chunks": 9,
+      "source_sha256": "c96608cf4e2557ae9ed7674b294110a54639743b91dcc2ba0ac11112a9a31bf3"
+    },
+    "11-data-retention-policy": {
+      "chunks": 7,
+      "source_sha256": "734d3fcbebbfb3c5ab0c7895bf3864c24bc5ddc6f2001b5a072f1b99deea126c"
+    },
+    "12-security-and-password-policy": {
+      "chunks": 7,
+      "source_sha256": "1b8a16c966026959c3b623412b51d96db687b0478ff1ed5c2721e52c28bd3f0c"
+    },
+    "13-support-policy-and-sla": {
+      "chunks": 9,
+      "source_sha256": "a55f1fac58c5785775e3a03d8e68af416edbd91954da8e106b36b1a8e509cb2f"
+    },
+    "14-refund-and-cancellation-policy": {
+      "chunks": 9,
+      "source_sha256": "c70709b64c8296400ff29efd1a7da3471bc31a6dd4363e01028f283966fdc5ad"
+    },
+    "15-data-residency-and-hosting": {
+      "chunks": 8,
+      "source_sha256": "2e073167896a14487d09c01f1637dae406ef0cb4905d55329ce3a133f2203180"
+    },
+    "16-api-overview": {
+      "chunks": 7,
+      "source_sha256": "358656be780609cae5ddb25f77613d4fa562097613b2503cdfbc6b8fcee9b114"
+    },
+    "17-api-authentication": {
+      "chunks": 9,
+      "source_sha256": "4a6a62bff89748ad489d056541ffd741078bfb4597034e698b4dea66ebb0cd9e"
+    },
+    "18-api-rate-limits": {
+      "chunks": 7,
+      "source_sha256": "3ba8fd2aeb73b74d7197bb462073b01e50e503f4177add98483e7d1bbd9018f9"
+    },
+    "19-webhooks": {
+      "chunks": 8,
+      "source_sha256": "e7878b6c4e6b015ca9478764768abd72b40625d5521af040a632d8cb4f082d88"
+    },
+    "20-jira-integration": {
+      "chunks": 7,
+      "source_sha256": "2faa4d044f1303d7f2ae313d6f598e65920f7b62e7e3c86deb852af4e4f65af2"
+    },
+    "21-invite-and-manage-users": {
+      "chunks": 8,
+      "source_sha256": "7efe8db7de92df5a61ef596e7f9dd9ef044e004821a038c4778a1470370d22ae"
+    },
+    "22-exporting-reports": {
+      "chunks": 7,
+      "source_sha256": "4f0b36e046ae543dbe1397a45268ee812f513da293e3e9fb39cc8a36a2d945d9"
+    },
+    "23-why-did-my-automation-fail": {
+      "chunks": 8,
+      "source_sha256": "6139105117164642c425eea0822dbf16c0edb8a488995d2e151ffff9321064b8"
+    },
+    "24-cannot-log-in": {
+      "chunks": 7,
+      "source_sha256": "3c6eda606678f741c7608db78422729680803bc303d7d08f8b0fb9cac3a2672b"
+    },
+    "25-billing-faq": {
+      "chunks": 7,
+      "source_sha256": "c96cf69a9ecfc7ee792d196eccfd699249082fdbfc043b561e788c3b3b006b3f"
+    },
+    "26-release-notes-2026-01": {
+      "chunks": 6,
+      "source_sha256": "c7b5cffb827fd73bb0afe90558b90f62fccae210081a5592cc21a29154c1b8e5"
+    },
+    "27-release-notes-2025-10": {
+      "chunks": 5,
+      "source_sha256": "c2ecdd4495458fe7dcde292a731d035a38cfc6436e81786d96770497b9dd334c"
+    },
+    "28-legacy-api-quickstart": {
+      "chunks": 6,
+      "source_sha256": "85615b9032aab6bc5cc77c2e54f40f4af93c5fff0d6fd3cc30eeeb761b931a5f"
+    }
+  },
+  "split_section_count": 0,
+  "tokenizer": "tiktoken:cl100k_base",
+  "tokenizer_exact": true,
+  "tokens": {
+    "max": 137,
+    "mean": 49.3,
+    "median": 47,
+    "min": 13,
+    "total": 11490
+  }
+}
