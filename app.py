@@ -71,6 +71,19 @@ def init_state(settings: Settings) -> None:
     st.session_state.setdefault("feedback", {})  # turn_id -> FeedbackRecord
     st.session_state.setdefault("mode", settings.rag_mode)
     st.session_state.setdefault("show_diagnostics", False)
+    st.session_state.setdefault("enable_tracing", settings.langsmith_tracing)
+
+
+@st.cache_resource
+def _tracing_settings_variant(settings_id: int, enabled: bool, _settings: Settings) -> Settings:
+    return _settings.model_copy(update={"langsmith_tracing": enabled})
+
+
+def get_request_settings(settings: Settings) -> Settings:
+    enabled = bool(st.session_state.get("enable_tracing", settings.langsmith_tracing))
+    if enabled == settings.langsmith_tracing:
+        return settings
+    return _tracing_settings_variant(id(settings), enabled, settings)
 
 
 def queue_question(question: str) -> None:
@@ -90,7 +103,7 @@ def submit_feedback_for(turn_id: str) -> None:
     if turn is None or rating_index is None:
         return
     record = chat.submit_feedback(
-        get_settings(),
+        get_request_settings(get_settings()),
         turn,
         "up" if rating_index == 1 else "down",
         st.session_state.get(f"comment_{turn_id}"),
@@ -114,6 +127,12 @@ def render_sidebar(settings: Settings) -> None:
             help=MODE_HELP,
         )
         st.toggle("Show technical diagnostics", key="show_diagnostics")
+        st.toggle(
+            "Enable LangSmith tracing",
+            key="enable_tracing",
+            disabled=settings.langsmith_api_key is None,
+            help="Control tracing for new requests in this session.",
+        )
         st.button("Clear conversation", on_click=clear_conversation, width="stretch")
 
         st.subheader("Example questions")
@@ -131,7 +150,7 @@ def render_sidebar(settings: Settings) -> None:
                 f"Knowledge base: {documents} document{'s' if documents != 1 else ''}, "
                 f"{len(corpus.chunks)} section{'s' if len(corpus.chunks) != 1 else ''}."
             )
-        state = tracing_state(settings)
+        state = tracing_state(get_request_settings(settings))
         if state == "enabled":
             st.caption(f"LangSmith tracing: on (project {settings.langsmith_project}).")
         elif state == "misconfigured":
@@ -284,6 +303,7 @@ def main() -> None:
     configure_logging(settings.log_level)
     init_state(settings)
     render_sidebar(settings)
+    request_settings = get_request_settings(settings)
 
     st.title("AtlasFlow Knowledge Assistant")
     st.caption("Answers come only from the AtlasFlow knowledge base. Check the supporting sources.")
@@ -299,7 +319,7 @@ def main() -> None:
             st.markdown(safe_markdown(question))
         with st.chat_message("assistant"):
             with st.spinner("Searching the knowledge base..."):
-                turn = chat.answer_turn(question, history, st.session_state["mode"], settings=settings)
+                turn = chat.answer_turn(question, history, st.session_state["mode"], settings=request_settings)
             st.session_state["turns"].append(turn)
             render_assistant(turn)
 

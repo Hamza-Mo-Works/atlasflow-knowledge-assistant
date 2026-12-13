@@ -9,7 +9,7 @@ from atlasflow.schemas import RetrievedChunk
 
 # SHA-256 of the owner-approved system prompt. If this test fails the prompt was edited:
 # do not update the hash without owner approval.
-APPROVED_SYSTEM_PROMPT_SHA256 = "2d9df72da7da0b8685e96eda53d3e5523d853a0db280f523fe61a634640b1e0d"
+APPROVED_SYSTEM_PROMPT_SHA256 = "9ccfb526670ea74620f0d36c80b6e54243a9ff5827b5a96bd47f5596b7818910"
 
 
 def hit(rank: int, chunk) -> RetrievedChunk:

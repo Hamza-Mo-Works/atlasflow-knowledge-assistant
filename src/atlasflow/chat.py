@@ -228,7 +228,7 @@ def submit_feedback(
     cleaned = clean_comment(comment)
     run_id = turn.trace.run_id if turn.trace.status == "enabled" else None
     destination: FeedbackDestination = "session_only"
-    if run_id is not None:
+    if run_id is not None and settings.langsmith_enabled:
         sent = send_feedback(settings, run_id, 1 if rating == "up" else 0, cleaned)
         destination = "langsmith" if sent else "langsmith_failed"
     return FeedbackRecord(turn_id=turn.turn_id, rating=rating, comment=cleaned, destination=destination)
