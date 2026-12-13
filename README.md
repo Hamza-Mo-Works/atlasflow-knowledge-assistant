@@ -2,7 +2,7 @@
 
 A small retrieval-augmented generation (RAG) application that answers questions using only the supplied AtlasFlow product, policy, support and technical documentation. It returns supporting source excerpts and explicitly distinguishes answered, partial, insufficient, ambiguous and conflicting responses. Two independently selectable pipelines (Baseline and Adaptive) make the quality/efficiency trade-off measurable.
 
-![Solution architecture](docs/atlasflow-architecture-detailed.png)
+![Solution architecture](docs/atlasflow-architecture-detailed.svg)
 
 Design decisions and trade-offs: [architecture note](docs/ARCHITECTURE.pdf) · Method, results and failure modes: [evaluation note](docs/EVALUATION.pdf)
 
