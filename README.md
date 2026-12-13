@@ -6,6 +6,9 @@ A small retrieval-augmented generation (RAG) application that answers questions 
 
 Design decisions and trade-offs: [architecture note](docs/ARCHITECTURE.pdf) · Method, results and failure modes: [evaluation note](docs/EVALUATION.pdf)
 
+## Live working Url
+
+[Atlasflow Knowledge Assistant](https://atlasflow-knowledge-assistant.streamlit.app/){:target="_blank"}
 
 ## Quick Start
 
