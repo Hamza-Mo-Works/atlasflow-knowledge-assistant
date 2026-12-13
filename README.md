@@ -25,8 +25,8 @@ All other configuration values are preconfigured in `.env.example`.
 ### Step 1 — Clone and install
 
 ```powershell
-git clone <repository-url>
-cd <repository-directory>
+git clone https://github.com/Hamza-Mo-Works/atlasflow-knowledge-assistant.git
+cd atlasflow-knowledge-assistant
 
 python -m venv .venv
 .venv\Scripts\Activate.ps1
